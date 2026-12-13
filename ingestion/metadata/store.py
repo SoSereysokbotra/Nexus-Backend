@@ -171,8 +171,14 @@ class MetadataStore:
             ).fetchone()
         return BatchStart(attempt=int(row[0]), ingested_at=row[1])
 
-    def commit(self, spec: BatchSpec, *, row_count: int, files: list[str], bytes_written: int = 0) -> None:
-        """Mark the batch COMMITTED and advance the watermark, in one transaction (§5.1 steps 7-8)."""
+    def commit(
+        self, spec: BatchSpec, *, row_count: int, files: list[str], bytes_written: int = 0, advance: bool = True
+    ) -> None:
+        """Mark the batch COMMITTED and advance the watermark, in one transaction (§5.1 steps 7-8).
+
+        ``advance=False`` is for a batch that has no extraction window: a delivered file
+        (§5.5) is complete when it arrives, so it must not move a watermark.
+        """
         with self._conn.transaction():
             updated = self._conn.execute(
                 """
@@ -185,7 +191,8 @@ class MetadataStore:
             ).rowcount
             if updated != 1:
                 raise RuntimeError(f"batch {spec.batch_id} is not RUNNING; refusing to commit it")
-            self.advance_watermark(spec.source_system, spec.source_entity, spec.window_start, spec.window_end)
+            if advance:
+                self.advance_watermark(spec.source_system, spec.source_entity, spec.window_start, spec.window_end)
 
     def fail(self, spec: BatchSpec, error: str) -> None:
         """Record a failed attempt. The watermark stays where the last COMMITTED batch left it."""

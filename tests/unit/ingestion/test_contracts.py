@@ -5,9 +5,23 @@ from ingestion import contracts
 
 def test_every_contract_on_disk_is_valid():
     found = contracts.available()
-    assert found == ["claims.claims", "crm.customers", "payment.payments", "policy.policies"]
+    assert found == [
+        "claims.claims",
+        "crm.customers",
+        "external.country_region",
+        "payment.payments",
+        "policy.policies",
+    ]
     loaded = contracts.load_all()
     assert loaded.keys() == set(found)
+
+
+def test_a_file_contract_has_no_watermark():
+    contract = contracts.load("external.country_region")
+    assert contract.kind == "file" and contract.is_file
+    assert contract.watermark == ""
+    assert not contract.watermarked
+    assert contract.primary_key == ("country_code",)
 
 
 @pytest.mark.parametrize("name", ["crm.customers", "policy.policies", "payment.payments", "claims.claims"])

@@ -11,6 +11,7 @@ Shape (all keys required unless noted)::
     version: 1                     # the value written to Bronze's _contract_version
     source_system: crm             # _source_system
     source_entity: customers       # _source_entity
+    kind: table                    # optional: table (default), document or file
     description: "..."             # optional
     primary_key: [customer_id]
     watermark: updated_at          # the column the incremental window filters on (§5.1)
@@ -29,6 +30,11 @@ Table sources land every contract column in Bronze. A document source (MongoDB) 
 ``promoted``: Bronze then holds only those keys as columns, plus the whole original document
 as JSON in ``_raw_document`` (§5.1 "MongoDB specifics"); the other columns describe what
 the document is expected to contain, for the drift checks and for Silver.
+
+A file source (``kind: file``, §5.5) describes a CSV delivered to the landing zone. It has
+no watermark — a file is complete when it arrives — and its ``primary_key`` is the logical
+key of a row, which the file ingestion job checks for duplicates. Bronze adds
+``_source_file`` and ``_file_checksum`` to each row of such a contract.
 
 Nothing here talks to a database or to storage: this module is the single definition of what
 a valid contract is, shared by the extractors and their tests.
@@ -77,6 +83,8 @@ SOURCE_KEYS_ALLOWED = ("_id",)
 KEY_NAME = re.compile(r"^_?[a-z][a-z0-9_]*$")
 MAX_DECIMAL_PRECISION = 38
 CONTRACT_NAME = re.compile(r"^(?P<source>[a-z][a-z0-9_]*)\.(?P<entity>[a-z][a-z0-9_]*)$")
+# How the source hands its data over: a table we query, a document collection, or a file.
+CONTRACT_KINDS = ("table", "document", "file")
 
 
 class ContractError(ValueError):
@@ -105,11 +113,17 @@ class Contract:
     description: str | None = None
     path: Path | None = None
     promoted: tuple[str, ...] = ()  # set only for a document source
+    kind: str = "table"
 
     @property
     def is_document(self) -> bool:
         """A document source lands ``_raw_document`` plus the promoted keys (§5.1)."""
         return bool(self.promoted)
+
+    @property
+    def is_file(self) -> bool:
+        """A file source arrives as whole files in the landing zone (§5.5)."""
+        return self.kind == "file"
 
     @property
     def bronze_columns(self) -> tuple[Column, ...]:
@@ -242,10 +256,19 @@ def parse(path: Path) -> Contract:
         if next(c for c in columns if c.name == key).nullable:
             raise ContractError(f"{path}: primary key column {key!r} cannot be nullable")
 
+    kind = raw.get("kind", "table")
+    if kind not in CONTRACT_KINDS:
+        raise ContractError(f"{path}: 'kind' must be one of {', '.join(CONTRACT_KINDS)}, got {kind!r}")
+
     watermark = raw.get("watermark")
-    if not isinstance(watermark, str) or watermark not in names:
+    if kind == "file":
+        # A file is complete when it arrives, so there is nothing to window on.
+        if watermark is not None:
+            raise ContractError(f"{path}: a file contract has no 'watermark'; remove it")
+        watermark = ""
+    elif not isinstance(watermark, str) or watermark not in names:
         raise ContractError(f"{path}: 'watermark' must name one of the columns, got {watermark!r}")
-    if next(c for c in columns if c.name == watermark).type != "timestamp":
+    elif next(c for c in columns if c.name == watermark).type != "timestamp":
         raise ContractError(f"{path}: watermark column {watermark!r} must be of type timestamp")
 
     promoted = raw.get("promoted", [])
@@ -254,6 +277,8 @@ def parse(path: Path) -> Contract:
     unknown = [key for key in promoted if key not in names]
     if unknown:
         raise ContractError(f"{path}: promoted names unknown columns {unknown}")
+    if promoted and kind == "file":
+        raise ContractError(f"{path}: a file contract has no 'promoted' columns")
     if promoted:
         # Bronze must still identify and window every record without parsing _raw_document.
         needed = [key for key in (*primary_key, watermark) if key not in promoted]
@@ -269,6 +294,7 @@ def parse(path: Path) -> Contract:
         "primary_key",
         "watermark",
         "promoted",
+        "kind",
         "columns",
     }
     if unknown_keys:
@@ -285,6 +311,7 @@ def parse(path: Path) -> Contract:
         description=raw.get("description"),
         path=path,
         promoted=tuple(promoted),
+        kind=kind,
     )
 
 

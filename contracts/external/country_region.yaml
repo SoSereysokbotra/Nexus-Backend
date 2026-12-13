@@ -1,0 +1,39 @@
+# External reference data: country code -> region (spec §5.5).
+#
+# The first file-based source. A third party delivers a CSV to the landing zone; the file
+# ingestion job validates it against this contract and lands it in Bronze. Silver keeps the
+# latest valid version (§5.5, §7.2).
+#
+# `kind: file` says there is no incremental window: a file is complete when it arrives, so
+# there is no watermark column. The primary key is the logical key of a row, which the job
+# checks for duplicates inside one file.
+#
+# The data itself is a hand-written reference table from the UN M49 region scheme
+# (docs/data-sources.md), delivered by `scripts/drop_external_file.py` in development.
+
+contract: external.country_region
+version: 1
+kind: file
+source_system: external
+source_entity: country_region
+description: ISO 3166-1 alpha-2 country code -> region and sub-region (UN M49 scheme).
+
+primary_key: [country_code]
+
+columns:
+  - name: country_code
+    type: string
+    nullable: false
+    description: ISO 3166-1 alpha-2 code, upper case (for example `DE`).
+  - name: country_name
+    type: string
+    nullable: false
+    description: English short name.
+  - name: region
+    type: string
+    nullable: false
+    description: UN M49 region — Africa, Americas, Asia, Europe or Oceania.
+  - name: sub_region
+    type: string
+    nullable: true
+    description: UN M49 sub-region, for example `Western Europe`.

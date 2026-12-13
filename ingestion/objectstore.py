@@ -55,8 +55,8 @@ class S3ObjectStore:
         self._client = client
 
     @classmethod
-    def bronze_from_env(cls) -> S3ObjectStore:
-        """The Bronze bucket, as the ingestion component (host-side endpoint first)."""
+    def from_env(cls, bucket_var: str, *, component: str = "ingestion") -> S3ObjectStore:
+        """One of the layer buckets (``landing``, ``bronze``, ...) as ``component`` (§6.1)."""
         load_dotenv(REPO_ROOT / ".env", override=False)
         endpoint = os.environ.get("S3_ENDPOINT_HOST", "").strip() or _require("S3_ENDPOINT")
         path_style = os.environ.get("S3_PATH_STYLE_ACCESS", "true").strip().lower() == "true"
@@ -64,8 +64,8 @@ class S3ObjectStore:
             "s3",
             endpoint_url=endpoint,
             region_name=os.environ.get("S3_REGION", "us-east-1"),
-            aws_access_key_id=_require("S3_ACCESS_KEY_INGESTION"),
-            aws_secret_access_key=_require("S3_SECRET_KEY_INGESTION"),
+            aws_access_key_id=_require(f"S3_ACCESS_KEY_{component.upper()}"),
+            aws_secret_access_key=_require(f"S3_SECRET_KEY_{component.upper()}"),
             # botocore's own retries cover throttling and transient 5xx of single requests;
             # the extractor retries a whole attempt on connection loss (§5.1).
             config=Config(
@@ -75,7 +75,11 @@ class S3ObjectStore:
                 read_timeout=60,
             ),
         )
-        return cls(_require("BUCKET_BRONZE"), client)
+        return cls(_require(f"BUCKET_{bucket_var.upper()}"), client)
+
+    @classmethod
+    def bronze_from_env(cls) -> S3ObjectStore:
+        return cls.from_env("bronze")
 
     def put(self, key: str, data: bytes) -> None:
         self._client.put_object(Bucket=self.bucket, Key=key, Body=data)

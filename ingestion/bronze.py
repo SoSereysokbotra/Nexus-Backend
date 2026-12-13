@@ -33,6 +33,8 @@ from ingestion.objectstore import ObjectStore
 STAGING_PREFIX = "_staging"
 BATCH_OP = "upsert"  # §6.3: batch rows are upserts; CDC uses c/u/d/r
 PARQUET_COMPRESSION = "zstd"
+# §5.5: a row from a delivered file also records which file it came from.
+FILE_METADATA_COLUMNS = ("_source_file", "_file_checksum")
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -82,6 +84,13 @@ def bronze_schema(contract: Contract) -> pa.Schema:
         fields.append(pa.field(RAW_DOCUMENT_COLUMN, pa.string(), nullable=False))
     fields.extend(pa.field(name, kind, nullable=False) for name, kind in _METADATA_TYPES.items())
     return pa.schema(fields, metadata={"edl.contract": contract.name, "edl.contract_version": str(contract.version)})
+
+
+def file_bronze_schema(contract: Contract) -> pa.Schema:
+    """A file's Bronze schema: the standard one, then ``_source_file`` and ``_file_checksum``."""
+    base = bronze_schema(contract)
+    fields = list(base) + [pa.field(name, pa.string(), nullable=False) for name in FILE_METADATA_COLUMNS]
+    return pa.schema(fields, metadata=base.metadata)
 
 
 def source_version(watermark_value: datetime) -> int:
@@ -219,3 +228,89 @@ class BatchWriter:
             meta["_op"].append(BATCH_OP)
             meta["_contract_version"].append(contract.version)
         return pa.Table.from_pydict({**data, **meta}, schema=self.schema)
+
+
+@dataclass
+class FileBatchWriter:
+    """Lands one delivered file in Bronze as a single Parquet object (§5.5 steps 4 and 7).
+
+    Same staging-then-publish order as :class:`BatchWriter`. A file has no event time to
+    version a row by, so ``_source_version`` is the ingestion time (microseconds, the same
+    scale as a batch row's ``updated_at``): the later a file is ingested, the newer its rows
+    are, and Silver's ``MERGE`` guard keeps the most recent version of a reference record.
+    """
+
+    store: ObjectStore
+    contract: Contract
+    batch_id: str
+    ingested_at: datetime
+    source_file: str
+    checksum: str
+    schema: pa.Schema = field(init=False)
+    staged: list[str] = field(init=False, default_factory=list)
+    rows: int = field(init=False, default=0)
+    bytes: int = field(init=False, default=0)
+
+    def __post_init__(self) -> None:
+        if self.ingested_at.tzinfo is None:
+            raise ValueError("ingested_at must be timezone-aware")
+        self.schema = file_bronze_schema(self.contract)
+
+    def reset_staging(self) -> None:
+        leftovers = self.store.list(staging_prefix(self.batch_id))
+        if leftovers:
+            self.store.delete(leftovers)
+
+    def stage(self, rows: Sequence[Mapping[str, Any]]) -> str | None:
+        """Write the file's rows as one staged Parquet object; returns its key."""
+        if not rows:
+            return None
+        table = self._table(rows)
+        buffer = io.BytesIO()
+        pq.write_table(table, buffer, compression=PARQUET_COMPRESSION)
+        data = buffer.getvalue()
+        key = staging_prefix(self.batch_id) + _part_name(0)
+        self.store.put(key, data)
+        self.staged.append(key)
+        self.rows += table.num_rows
+        self.bytes += len(data)
+        return key
+
+    def publish(self) -> list[str]:
+        """Move the staged object to the file's final path and return its key."""
+        prefix = final_prefix(self.contract, self.ingested_at, self.batch_id)
+        published = []
+        for staged_key in self.staged:
+            target = prefix + staged_key.rsplit("/", 1)[1]
+            self.store.copy(staged_key, target)
+            published.append(target)
+        if self.staged:
+            self.store.delete(self.staged)
+        return published
+
+    def _table(self, rows: Sequence[Mapping[str, Any]]) -> pa.Table:
+        contract = self.contract
+        version = source_version(self.ingested_at)
+        data: dict[str, list[Any]] = {column.name: [] for column in contract.columns}
+        meta: dict[str, list[Any]] = {name: [] for name in BRONZE_METADATA_COLUMNS}
+        for row in rows:
+            for column in contract.columns:
+                data[column.name].append(_cell(column, row.get(column.name)))
+            meta["_record_id"].append(
+                record_id(
+                    contract.source_system, contract.source_entity, (row[key] for key in contract.primary_key), version
+                )
+            )
+            meta["_source_system"].append(contract.source_system)
+            meta["_source_entity"].append(contract.source_entity)
+            meta["_batch_id"].append(self.batch_id)
+            meta["_ingested_at"].append(self.ingested_at)
+            meta["_source_version"].append(version)
+            meta["_op"].append(BATCH_OP)
+            meta["_contract_version"].append(contract.version)
+        extra = {
+            "_source_file": [self.source_file] * len(rows),
+            "_file_checksum": [self.checksum] * len(rows),
+        }
+        assert tuple(extra) == FILE_METADATA_COLUMNS
+        return pa.Table.from_pydict({**data, **meta, **extra}, schema=self.schema)
