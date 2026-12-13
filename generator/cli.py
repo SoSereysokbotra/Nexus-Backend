@@ -4,9 +4,10 @@
     simulate        continuous traffic through the service APIs
     report          realism check of the data in the databases against a profile
     inject-defects  a later legacy batch import, at the profile's defect rates
+    calibrate       fit a profile from a downloaded public dataset (§4.6.3)
 
-Not built yet: ``calibrate`` and ``seed --from-dataset`` (they wait for the public-dataset
-decision, spec §17 Q11/Q12).
+Not built yet: ``seed --from-dataset`` (it waits for the public-dataset decision, spec §17
+Q11/Q12).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from generator.calibrate import CalibrationError
 from generator.profile import LEGACY_DEFECTS, ProfileError, load_profile
 
 SIZES = {"small": 10_000, "medium": 100_000, "large": 500_000}
@@ -31,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         return args.handler(args)
-    except (ProfileError, RuntimeError) as exc:
+    except (ProfileError, RuntimeError, CalibrationError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
@@ -90,6 +92,11 @@ def _parser() -> argparse.ArgumentParser:
     simulate.add_argument("--profile", default="default")
     simulate.add_argument("--seed", type=int, default=None, help="random seed (default: from the clock)")
     simulate.set_defaults(handler=_simulate)
+
+    calibrate_cmd = sub.add_parser("calibrate", help="fit a profile from a downloaded public dataset (§4.6.3)")
+    calibrate_cmd.add_argument("--dataset", required=True, help="a dataset from generator/calibration/datasets.yaml")
+    calibrate_cmd.add_argument("--force", action="store_true", help="replace an existing profile file")
+    calibrate_cmd.set_defaults(handler=_calibrate)
     return parser
 
 
@@ -252,6 +259,18 @@ def _simulate(args: argparse.Namespace) -> int:
     stats = simulator.run(rate=args.rate, duration=args.duration, actions=args.actions)
     print(stats.render())
     return 0 if stats.unexpected == 0 else 1
+
+
+# ---------------------------------------------------------------- calibrate
+
+
+def _calibrate(args: argparse.Namespace) -> int:
+    from generator.calibrate import ROOT, calibrate
+
+    path = calibrate(args.dataset, force=args.force)
+    print(f"profile: {path.relative_to(ROOT).as_posix()}")
+    print("commit the profile, not the dataset (data/external/ is git-ignored).")
+    return 0
 
 
 if __name__ == "__main__":

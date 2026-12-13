@@ -1,0 +1,31 @@
+# Fits the AUTO claim frequency from the Analytics Vidhya claims dataset (spec §4.6.3).
+#
+# `is_claim` says whether the policyholder filed a claim in the NEXT SIX MONTHS after the
+# observation, so one row covers 0.5 policy-years (per_years) and the annual frequency is
+# the share of claims divided by that exposure. Rows whose policy is younger than the
+# observation window cannot have had a full chance to claim, so they are excluded.
+#
+# The dataset has no claim amounts, so claims.amount_by_type stays an assumption.
+
+dataset: auto_claims
+profile: auto_claims_av22
+based_on: default
+
+fits:
+  - parameter: claims.frequency_per_policy_year.AUTO
+    kind: rate
+    file: train*.csv
+    column: is_claim
+    per_years: 0.5
+    filter: {column: policy_tenure, min: 0.5}
+
+assumed:
+  - claims.amount_by_type (the dataset has no amounts)
+  - claims.type_mix (no claim type: collision, theft, glass)
+  - policies.annual_premium (ages are normalised to 0..1, so no usable age signal)
+  - payments (the dataset has no payment history)
+
+notes: >-
+  AUTO claim frequency per policy-year, fitted to the share of Indian motor policies that
+  filed a claim in the six months after observation. Motor claim frequency varies by market
+  and by deductible; the fitted value is used as the demo's assumption for all territories.

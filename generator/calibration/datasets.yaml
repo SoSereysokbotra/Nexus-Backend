@@ -1,0 +1,41 @@
+# Public datasets the generator may be calibrated from (spec §4.6.3, answer to Q11).
+#
+# The raw files are never committed: `scripts/download_public_data.py` writes them to the
+# git-ignored data/external/<dataset>/ together with manifest.json, which records the
+# retrieval date and the SHA-256 of every file. `generator calibrate` reads that manifest.
+#
+# A candidate must meet all of the criteria in §4.6.3: a licence that permits reuse, no
+# real personal data, a documented origin, and at least one column that fits a profile
+# parameter. `files` holds glob patterns; a Kaggle download keeps its own file names.
+# `sha256` pins a file when its name is stable; the manifest covers the rest.
+
+datasets:
+  medical_cost:
+    title: Medical Cost Personal Datasets (insurance.csv, 1,337 rows)
+    kind: url
+    url: https://raw.githubusercontent.com/stedy/Machine-Learning-with-R-datasets/master/insurance.csv
+    page: https://www.kaggle.com/datasets/mirichoi0218/insurance
+    licence: DbCL-1.0
+    licence_url: http://opendatacommons.org/licenses/dbcl/1.0/
+    origin: >-
+      Uploaded to Kaggle by Miri Choi; the file is insurance.csv from the GitHub repository
+      stedy/Machine-Learning-with-R-datasets, the datasets of "Machine Learning with R"
+      (Brett Lantz), which the uploader describes as public domain. Columns: age, sex, bmi,
+      children, smoker, region, charges (annual medical costs billed by the insurer).
+    files: [insurance.csv]
+    sha256:
+      insurance.csv: 505c1cbc2e63d0363bac59501563df2530aadf4cdb9cfee226f4ef32f5468281
+
+  auto_claims:
+    title: Analytics Vidhya Nov'22 Insurance Claims Dataset (train, 58,592 rows)
+    kind: kaggle
+    slug: avikumart/analytics-vidhya-nov22-insurance-claims-dataset
+    page: https://www.kaggle.com/datasets/avikumart/analytics-vidhya-nov22-insurance-claims-dataset
+    licence: CC0-1.0
+    licence_url: https://creativecommons.org/publicdomain/zero/1.0/
+    origin: >-
+      The dataset of the Analytics Vidhya "Dataverse hack" online hackathon (14 November
+      2022), uploaded by Avikumar Talaviya. One row per motor policy, with
+      `is_claim`: whether the policyholder filed a claim in the next six months. Car and
+      policyholder ages are normalised to 0..1, so they calibrate no profile parameter.
+    files: [train*.csv, test*.csv, sample_submission*.csv]

@@ -1,0 +1,32 @@
+# Fits the HEALTH line from the medical-cost dataset (spec §4.6.3).
+#
+# `charges` is the annual amount billed by the health insurer, so it shapes
+# policies.annual_premium.HEALTH (the reference 35-49 band) and, through the medians of
+# each band, policies.age_multiplier.HEALTH.
+#
+# Assumption: smokers only. Non-smokers are used, because the profile has no smoking
+# parameter and smoking multiplies these charges by roughly four. A profile with a smoking
+# mix is future work, not a silent blend of two populations.
+
+dataset: medical_cost
+profile: health_medical_cost
+based_on: default
+
+fits:
+  - parameter: policies.annual_premium.HEALTH
+    kind: quantiles_by_age_band
+    file: insurance.csv
+    age_column: age
+    value_column: charges
+    filter: {column: smoker, equals: "no"}
+
+assumed:
+  - policies.type_mix, billing_frequency_mix, lines_per_customer, renewal and cancellation rates
+  - policies.annual_premium for AUTO, HOME, LIFE and TRAVEL
+  - payments (the dataset has no payment history)
+  - claims.amount_by_type, approval_rate, processing (medical charges are not insurance claims)
+  - customers.age_at_as_of, country_mix (the dataset has US regions only)
+
+notes: >-
+  HEALTH premiums by age band, fitted to annual medical charges of non-smoking US
+  policyholders. The dataset is a US sample of 1,337 people and its age range stops at 64.
