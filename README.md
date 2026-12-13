@@ -18,6 +18,7 @@ Milestone **M1, Foundation** (spec §18):
 | Data generator | Seeds a realistic history through a "legacy import" path, then drives live traffic through the service APIs; injects known defects with a ground-truth manifest |
 | Object storage | SeaweedFS over the S3 API only, one bucket per layer, per-component keys generated from one access matrix |
 | Ingestion | Incremental batch extractors for all four sources → Bronze Parquet with lineage metadata, staging and atomic commit, watermarks in `platform_meta` |
+| File ingestion (M2) | A vendor's files land in `landing/external/`, are validated against their contract and land in Bronze once per checksum; a bad file goes to `_rejected/` with a reason |
 | Data contracts | `contracts/<source>/<entity>.yaml`, plus each service's committed OpenAPI spec |
 | Public data | Two calibration datasets with their licence, origin and checksum recorded ([data-sources.md](docs/data-sources.md)); `generator calibrate` fits a committed profile (HEALTH premium by age band) |
 
@@ -86,6 +87,13 @@ uv run python -m generator report
 The services' API docs are at `http://127.0.0.1:8081/swagger-ui.html` (customers), `:8082`
 (policies), `:8083` (payments) and `:8084` (claims). Calls need the header
 `Authorization: ApiKey <SIMULATOR_API_KEY from .env>`.
+
+To try the file ingestion (M2), drop a file as the vendor would and load it:
+
+```bash
+uv run scripts/drop_external_file.py            # add --defect header to deliver a broken file
+uv run python -m ingestion.external external.country_region
+```
 
 To stop everything, run `docker compose --profile lake --profile apps down`. Add `-v` to
 also delete the data.

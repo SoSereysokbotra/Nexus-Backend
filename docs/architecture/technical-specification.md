@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.11, for review |
+| **Status** | Draft v0.12, for review |
 | **Date** | 2026-12-13 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
@@ -15,6 +15,7 @@
 | **Changes in v0.9** | **Recorded from the M1 extractor build.** Batch extraction as built (§5.1): exact `batch_id` input format, window end taken from the source's clock, first window from 1970-01-01, the watermark only advances over a contiguous window (a replay never moves it), `_ingested_at` and `ingest_date` fixed by a batch's first attempt, the `batch_runs` manifest as the authority on what a batch contains, retries within the same batch. Batch `_source_version` is an integer (§5.3). Bronze column types and nullability (§6.3). Contract file format and integer contract versions (§11.1). `platform_meta` tables and roles (§5.1); it runs in the `lake` profile (§15.2). |
 | **Changes in v0.10** | **Recorded from the M1 CI build.** CI as built (§14): three jobs, the ingestion coverage gate in the integration job (unit tests alone cannot cover the I/O modules), and the repository checks as scripts. Committed OpenAPI specs live at `contracts/<source>/<service>-v1.yaml` (§4.7, §15.4.3). ruff and lenient mypy settings (§14). |
 | **Changes in v0.11** | **Recorded from the M1 public-data build, which answers Q11.** Two calibration datasets, both with a reuse licence and a stated origin, and what each one fits (§4.6.3). `calibrate` as built, with its two fit kinds, its manifest-driven provenance and its rule for an age band the data does not cover (§4.6.2–§4.6.3). `docs/data-sources.md` records licences, checksums and the realism result per profile. |
+| **Changes in v0.12** | **Recorded from the M2 external-ingestion build.** `kind: file` as a third contract kind, with no watermark and a logical primary key (§5.5, §11.1). The file job's rules: CSV only, exact header, identity by content checksum, whole-file validation with stable rejection codes, a `.reason.json` sidecar, and no watermark movement (§5.5). `_source_file` and `_file_checksum` as the two extra Bronze columns of a file source. |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -726,6 +727,14 @@ This simulates a third party (a vendor or a data provider) delivering files, whi
 
 Reference data is small and changes rarely. Silver keeps the latest valid version of each reference table, and earlier versions remain in Bronze.
 
+**As built in M2.** `kind: file` in a contract (§11.1) marks a file source: no watermark, and `primary_key` is the logical key of a row. `uv run python -m ingestion.external external.country_region` (or `--all`) runs the job; `scripts/drop_external_file.py` plays the vendor and can deliver a deliberately broken file. Decisions taken:
+- **CSV only**, UTF-8 with a header. A file must match the contract's columns exactly — an unknown column is a drift that someone must decide on, so it is rejected, not ignored.
+- **Identified by content.** `batch_id` and the Bronze folder are `sha256(file)[:16]`, and a `COMMITTED` row in `batch_runs` is what marks a checksum ingested, so a re-delivery under another name is archived without a second load.
+- **Whole file or nothing.** Validation runs over every row before the first byte is staged; the first problem raises a stable code (`unsupported_format`, `encoding`, `empty_file`, `header_mismatch`, `missing_value`, `invalid_type`, `duplicate_key`) and the file is rejected with a `.reason.json` sidecar.
+- **No window, no watermark.** A file batch records a 1 µs window to satisfy the `batch_runs` check and never advances a watermark.
+- **`_source_version`** for file rows is the ingestion time in microseconds, the same scale as a batch row's `updated_at`, so the Silver `MERGE` guard keeps the latest delivered version of a reference record.
+- The sidecar is written before the file is moved, so a rejected file never appears in `_rejected/` without its reason.
+
 ---
 
 ## 6. Data lake storage
@@ -1084,6 +1093,7 @@ One file per source entity, `contracts/<source>/<entity>.yaml` (`crm/customers`,
 - Names starting with `_` belong to the Bronze metadata (§6.3) and `_raw_document`; the only exception is MongoDB's `_id`.
 - **`promoted`** (document sources only) lists the keys that become Bronze columns. It must include the primary key and the watermark. All other columns describe what the document is expected to contain, for the drift checks and for Silver.
 - A live test checks every Postgres contract against `information_schema` (column, type, precision and scale, and `NOT NULL` where the contract says non-null), and the claims contract against sampled documents.
+- **`kind`** (`table`, `document` or `file`; optional, default `table`) arrives in M2 for the external source. A `file` contract (`contracts/external/country_region.yaml`) has no `watermark` and no `promoted`, and the file ingestion job validates delivered files against it (§5.5). `is_file` and `is_document` are how the jobs tell the three kinds apart.
 
 ---
 
