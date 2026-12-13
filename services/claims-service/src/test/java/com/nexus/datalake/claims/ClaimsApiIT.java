@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.time.Year;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -62,6 +63,8 @@ class ClaimsApiIT {
 
     private static final String SIMULATOR_KEY = "it-simulator-key";
 
+    private static final String EXTRACTOR_KEY = "it-extractor-key";
+
     @Container
     @SuppressWarnings("resource")
     static final GenericContainer<?> mongo = new GenericContainer<>(MONGO_IMAGE)
@@ -80,6 +83,7 @@ class ClaimsApiIT {
         registry.add("spring.mongodb.port", () -> mongo.getMappedPort(27017));
         registry.add("spring.mongodb.password", () -> "it-app");
         registry.add("nexus.security.api-keys.simulator", () -> SIMULATOR_KEY);
+        registry.add("nexus.security.api-keys.extractor", () -> EXTRACTOR_KEY);
     }
 
     @LocalServerPort
@@ -216,6 +220,69 @@ class ClaimsApiIT {
         Path target = Path.of("target", "openapi", "claims-service-v1.yaml");
         Files.createDirectories(target.getParent());
         Files.write(target, spec);
+    }
+
+    @Test
+    void extractionPagesByKeysetAndKeepsTheStoredShape() {
+        // Far in the future, so the claims other tests write cannot join these pages.
+        Instant base = Instant.parse("2030-01-01T00:00:00Z");
+        insertPageClaim("IT-PAGE-1", base);
+        insertPageClaim("IT-PAGE-2", base);
+        insertPageClaim("IT-PAGE-3", base.plusSeconds(1));
+        insertPageClaim("IT-PAGE-4", base.plusSeconds(2));
+        insertPageClaim("IT-PAGE-5", base.minusSeconds(3600)); // before updatedSince: excluded
+
+        JsonNode first = extractPage("?updatedSince=" + base.minusSeconds(60) + "&limit=2");
+        assertThat(claimIds(first)).containsExactly("IT-PAGE-1", "IT-PAGE-2");
+        assertThat(first.get("nextCursor").asString()).isNotNull();
+        assertThat(first.get("asOf").asString()).isNotBlank();
+        // The document is returned as stored: relaxed Extended JSON, not a flattened DTO.
+        JsonNode item = first.get("items").get(0);
+        assertThat(item.get("_id").get("$oid").asString()).isNotBlank();
+        assertThat(item.get("claim_amount").get("$numberDecimal").asString()).isEqualTo("100.00");
+        assertThat(item.get("updated_at").get("$date").asString()).isNotBlank();
+        assertThat(item.get("status_history").get(0).get("status").asString()).isEqualTo("SUBMITTED");
+
+        JsonNode second = extractPage("?updatedSince=" + base.minusSeconds(60) + "&limit=2&cursor="
+                + first.get("nextCursor").asString());
+        assertThat(claimIds(second)).containsExactly("IT-PAGE-3", "IT-PAGE-4");
+        assertThat(second.get("nextCursor").isNull()).as("the last page has no cursor").isTrue();
+    }
+
+    @Test
+    void onlyTheExtractorKeyReadsTheCollection() {
+        // The collection is the extraction API, so the simulator key cannot read it...
+        assertThat(this.client.get().uri("/v1/claims").retrieve().toEntity(String.class).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        // ...and the extractor key cannot use it to write.
+        ResponseEntity<String> write = RestClient.builder().baseUrl("http://127.0.0.1:" + this.port)
+                .defaultStatusHandler(status -> true, (request, response) -> { })
+                .build()
+                .post().uri("/v1/claims").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "ApiKey " + EXTRACTOR_KEY)
+                .body("{}").retrieve().toEntity(String.class);
+        assertThat(write.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    private void insertPageClaim(String claimId, Instant updatedAt) {
+        this.mongoTemplate.insert(new Document("claim_id", claimId).append("customer_id", 1L)
+                .append("policy_id", 2L).append("claim_type", "GLASS").append("incident_date", "2029-12-30")
+                .append("filed_at", Date.from(updatedAt)).append("claim_amount", Decimal128.parse("100.00"))
+                .append("status", "SUBMITTED")
+                .append("status_history", List.of(new Document("status", "SUBMITTED").append("at", Date.from(updatedAt))))
+                .append("updated_at", Date.from(updatedAt)), "claims");
+    }
+
+    private JsonNode extractPage(String query) {
+        return json(RestClient.create("http://127.0.0.1:" + this.port).get().uri("/v1/claims" + query)
+                .header(HttpHeaders.AUTHORIZATION, "ApiKey " + EXTRACTOR_KEY)
+                .retrieve().toEntity(String.class));
+    }
+
+    private static List<String> claimIds(JsonNode page) {
+        List<String> ids = new ArrayList<>();
+        page.get("items").forEach(item -> ids.add(item.get("claim_id").asString()));
+        return ids;
     }
 
     private ResponseEntity<String> file(String amount) {

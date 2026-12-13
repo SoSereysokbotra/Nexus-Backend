@@ -3,12 +3,16 @@ package com.nexus.datalake.claims.domain;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 
 import org.bson.Document;
 
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Component;
 
@@ -53,6 +57,30 @@ public class ClaimStore {
                 new Update().inc("seq", 1L), FindAndModifyOptions.options().upsert(true).returnNew(true),
                 Document.class, COUNTERS);
         return ((Number) counter.get("seq")).longValue();
+    }
+
+    /**
+     * A keyset page of claims for the extraction API (§4.5): ordered by
+     * {@code (updated_at, claim_id)}, claims updated at or after {@code since}, and — when
+     * {@code afterUpdatedAt} is given — strictly after the last item of the previous page.
+     *
+     * <p>The comparison is a compound {@code (updated_at, claim_id) > (at, id)} rather than an
+     * offset, so a claim inserted or changed mid-paging cannot hide or repeat another one.
+     *
+     * @return at most {@code limit + 1} documents, so the caller can tell whether a next page
+     *         exists without a second query
+     */
+    public List<Document> page(Instant since, Instant afterUpdatedAt, String afterClaimId, int limit) {
+        Criteria criteria = where("updated_at").gte(Date.from(since));
+        if (afterUpdatedAt != null) {
+            criteria = new Criteria().andOperator(criteria, new Criteria().orOperator(
+                    where("updated_at").gt(Date.from(afterUpdatedAt)),
+                    where("updated_at").is(Date.from(afterUpdatedAt)).and("claim_id").gt(afterClaimId)));
+        }
+        Query page = query(criteria)
+                .with(Sort.by(Sort.Order.asc("updated_at"), Sort.Order.asc("claim_id")))
+                .limit(limit + 1);
+        return this.mongo.find(page, Document.class, "claims");
     }
 
     /**

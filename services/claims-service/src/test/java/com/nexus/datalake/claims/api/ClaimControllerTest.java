@@ -1,21 +1,27 @@
 package com.nexus.datalake.claims.api;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import com.nexus.datalake.claims.config.SecurityConfig;
 import com.nexus.datalake.claims.domain.Claim;
 import com.nexus.datalake.claims.domain.Claim.Adjuster;
+import com.nexus.datalake.claims.service.ClaimExtractionService;
 import com.nexus.datalake.claims.service.ClaimRuleException;
 import com.nexus.datalake.claims.service.ClaimService;
+import com.nexus.datalake.claims.service.ExtractionRateLimiter;
 import com.nexus.datalake.claims.service.NewClaim;
 import com.nexus.datalake.common.autoconfigure.NexusCommonAutoConfiguration;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
@@ -37,9 +43,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = ClaimController.class, properties = {
         "nexus.security.api-keys.simulator=" + ClaimControllerTest.SIMULATOR_KEY,
         "nexus.security.api-keys.extractor=" + ClaimControllerTest.EXTRACTOR_KEY })
-@Import(SecurityConfig.class)
+@Import({ SecurityConfig.class, ClaimControllerTest.LimiterConfig.class })
 @ImportAutoConfiguration(NexusCommonAutoConfiguration.class)
 class ClaimControllerTest {
+
+    /** The MVC slice has no Mongo config, so it needs the clock and the limiter the app provides. */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class LimiterConfig {
+
+        @Bean
+        Clock clock() {
+            return Clock.fixed(Instant.parse("2026-12-13T10:00:00Z"), ZoneOffset.UTC);
+        }
+
+        @Bean
+        ExtractionRateLimiter extractionRateLimiter(Clock clock) {
+            return new ExtractionRateLimiter(10, clock);
+        }
+    }
 
     static final String SIMULATOR_KEY = "test-simulator-key";
 
@@ -52,6 +73,16 @@ class ClaimControllerTest {
 
     @MockitoBean
     private ClaimService service;
+
+    @MockitoBean
+    private ClaimExtractionService extraction;
+
+    @Autowired
+    private tools.jackson.databind.ObjectMapper objectMapper;
+
+    private java.util.Map<String, Object> item(String json) {
+        return (java.util.Map<String, Object>) this.objectMapper.readValue(json, java.util.Map.class);
+    }
 
     @Test
     void fileReturns201WithTheClaimNumberInTheLocation() throws Exception {
@@ -123,6 +154,41 @@ class ClaimControllerTest {
         this.mockMvc.perform(withKey(post("/v1/claims/CLM-1/pay"), EXTRACTOR_KEY)).andExpect(status().isForbidden());
         this.mockMvc.perform(post("/v1/claims/CLM-1/pay")).andExpect(status().isUnauthorized());
         verifyNoInteractions(this.service);
+    }
+
+    @Test
+    void extractorKeyReadsOnePageOfClaims() throws Exception {
+        when(this.extraction.page(null, null, 2)).thenReturn(new ClaimExtractionService.Page(
+                List.of(this.item("""
+                        {"_id": {"$oid": "6a2b"}, "claim_id": "CLM-2026-004512",
+                         "claim_amount": {"$numberDecimal": "4200.00"}}""")),
+                "Y3Vyc29y", Instant.parse("2026-12-13T10:00:00Z")));
+
+        this.mockMvc.perform(withKey(get("/v1/claims").param("limit", "2"), EXTRACTOR_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].claim_id").value("CLM-2026-004512"))
+                .andExpect(jsonPath("$.items[0]._id.$oid").value("6a2b"))
+                .andExpect(jsonPath("$.items[0].claim_amount.$numberDecimal").value("4200.00"))
+                .andExpect(jsonPath("$.nextCursor").value("Y3Vyc29y"))
+                .andExpect(jsonPath("$.asOf").value("2026-12-13T10:00:00Z"));
+    }
+
+    @Test
+    void extractionRejectsAnOutOfRangePageSizeAndABadInstant() throws Exception {
+        this.mockMvc.perform(withKey(get("/v1/claims").param("limit", "1001"), EXTRACTOR_KEY))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Invalid request"));
+        this.mockMvc.perform(withKey(get("/v1/claims").param("updatedSince", "2026-12-13 10:00"), EXTRACTOR_KEY))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("ISO-8601")));
+        verifyNoInteractions(this.extraction);
+    }
+
+    @Test
+    void onlyTheExtractorKeyReadsTheCollection() throws Exception {
+        this.mockMvc.perform(withKey(get("/v1/claims"), SIMULATOR_KEY)).andExpect(status().isForbidden());
+        this.mockMvc.perform(get("/v1/claims")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(this.extraction);
     }
 
     private static MockHttpServletRequestBuilder withKey(MockHttpServletRequestBuilder request, String key) {
