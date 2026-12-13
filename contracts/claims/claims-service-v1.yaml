@@ -11,6 +11,35 @@ security:
 - apiKey: []
 paths:
   /v1/claims:
+    get:
+      tags:
+      - claim-controller
+      operationId: extract
+      parameters:
+      - name: updatedSince
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 500
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ClaimPageResponse"
     post:
       tags:
       - claim-controller
@@ -260,6 +289,19 @@ components:
           exclusiveMinimum: 0.00
       required:
       - approvedAmount
+    ClaimPageResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+        nextCursor:
+          type: string
+        asOf:
+          type: string
+          format: date-time
   securitySchemes:
     apiKey:
       type: apiKey
