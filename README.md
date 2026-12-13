@@ -19,6 +19,7 @@ Milestone **M1, Foundation** (spec §18):
 | Object storage | SeaweedFS over the S3 API only, one bucket per layer, per-component keys generated from one access matrix |
 | Ingestion | Incremental batch extractors for all four sources → Bronze Parquet with lineage metadata, staging and atomic commit, watermarks in `platform_meta` |
 | Data contracts | `contracts/<source>/<entity>.yaml`, plus each service's committed OpenAPI spec |
+| Public data | Two calibration datasets with their licence, origin and checksum recorded ([data-sources.md](docs/data-sources.md)); `generator calibrate` fits a committed profile (HEALTH premium by age band) |
 
 Silver, Gold, Spark, CDC, Airflow and the dashboards arrive in M2–M7.
 

@@ -3,8 +3,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.10, for review |
-| **Date** | 2026-12-12 |
+| **Status** | Draft v0.11, for review |
+| **Date** | 2026-12-13 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
 | **Changes in v0.4** | **Decisions approved:** Q1: MinIO by default, SeaweedFS as fallback, S3 API only (ADR-002 **Accepted**). Q3: CDC Bronze tables are append-only Apache Iceberg (ADR-003 **Accepted**, amended). Q13: Java 21 LTS with Maven (ADR-023 **Accepted**). New §15.4 configuration plans covering storage, Spark/Iceberg and the Maven build. ADR files created in `docs/decisions/`. Q14 (bucket layout) raised by the storage decision. |
@@ -14,6 +14,7 @@
 | **Changes in v0.8** | **Recorded from the M1 generator build.** Generator modes as built, with measured sizes and `inject-defects` as a later legacy batch import (§4.6.2). The as-of date is part of the determinism key; duplicate deliveries are injected by extraction tests, not into the sources (§4.6.6). Realism checks skip, rather than pass, when the sample is too small to judge (§4.6.7). Legacy-path credentials, identity reservation and timestamps (§4.6.8, §13). The generator runs on the host, not in compose (§15.2). |
 | **Changes in v0.9** | **Recorded from the M1 extractor build.** Batch extraction as built (§5.1): exact `batch_id` input format, window end taken from the source's clock, first window from 1970-01-01, the watermark only advances over a contiguous window (a replay never moves it), `_ingested_at` and `ingest_date` fixed by a batch's first attempt, the `batch_runs` manifest as the authority on what a batch contains, retries within the same batch. Batch `_source_version` is an integer (§5.3). Bronze column types and nullability (§6.3). Contract file format and integer contract versions (§11.1). `platform_meta` tables and roles (§5.1); it runs in the `lake` profile (§15.2). |
 | **Changes in v0.10** | **Recorded from the M1 CI build.** CI as built (§14): three jobs, the ingestion coverage gate in the integration job (unit tests alone cannot cover the I/O modules), and the repository checks as scripts. Committed OpenAPI specs live at `contracts/<source>/<service>-v1.yaml` (§4.7, §15.4.3). ruff and lenient mypy settings (§14). |
+| **Changes in v0.11** | **Recorded from the M1 public-data build, which answers Q11.** Two calibration datasets, both with a reuse licence and a stated origin, and what each one fits (§4.6.3). `calibrate` as built, with its two fit kinds, its manifest-driven provenance and its rule for an age band the data does not cover (§4.6.2–§4.6.3). `docs/data-sources.md` records licences, checksums and the realism result per profile. |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -403,9 +404,9 @@ Public data's role is to make the synthetic data **realistic**, not to replace i
 | Mode | Purpose |
 |---|---|
 | `seed --size {small,medium,large} [--profile <name>]` | Bulk initial load through the **legacy import path** (direct database writes, §4.6.8). Sizes are customer counts: small 10k, medium 100k, large 500k (`--customers N` for any other). Measured in M1, small = 10k customers, ~23k policies, ~158k payments, ~1.9k claims, loaded in ~20 s. The databases must be empty, or `--reset` deletes their rows first. `--no-defects` gives a clean dataset. |
-| `seed --from-dataset <name>` | Optional: build the starting history from a public dataset (§4.6.4). **Not built yet:** waits for Q11/Q12. |
+| `seed --from-dataset <name>` | Optional: build the starting history from a public dataset (§4.6.4). **Not built yet:** Q12 keeps M1 on calibration only; add it only if a demo needs "real-looking" history. |
 | `simulate --rate N/s [--profile <name>]` | Continuous realistic traffic **through the Spring Boot service APIs** (sign-ups, policy sales, payments, claims and their lifecycles), to drive incremental batch and CDC |
-| `calibrate --dataset <name>` | Fit a profile from a downloaded public dataset (§4.6.3). **Not built yet:** waits for Q11. |
+| `calibrate --dataset <name> [--force]` | Fit a profile from a downloaded public dataset (§4.6.3). Built in M1 for the two datasets of Q11: `medical_cost` (HEALTH premium and age multipliers) and `auto_claims` (AUTO claim frequency). |
 | `report [--manifest <file>]` | Compare the data in the databases with its profile (realism check, §4.6.7), read-only. With a seed manifest, also check that row counts match it. |
 | `inject-defects [--customers N] [--rate R]` | A later **legacy batch import**: N new customers with their history, at the profile's defect rates (or `R` for every defect type). Every row's `created_at` / `updated_at` is the import time, so incremental extraction picks the batch up. |
 
@@ -461,6 +462,18 @@ Typical candidates:
 - A car-insurance claims dataset, which shapes AUTO claim frequency and amounts.
 
 The final choices and their licences are recorded in `docs/data-sources.md`.
+
+**As built in M1 (Q11 answered).** Two datasets, both with a reuse licence and a stated
+origin: the **Medical Cost Personal Datasets** (`insurance.csv`, DbCL-1.0) fits the HEALTH
+reference-band premium and its age multipliers from non-smoking policyholders, and the
+**Analytics Vidhya Nov'22 Insurance Claims Dataset** (CC0-1.0) fits the AUTO claim
+frequency per policy-year. The downloader is `scripts/download_public_data.py`; it writes
+`data/external/<dataset>/manifest.json` with the retrieval date and the checksum of every
+file, which the fitter copies into the profile's provenance block. The mappings in
+`generator/calibration/<dataset>.yaml` support two fit kinds only:
+`quantiles_by_age_band` and `rate`. An age band the dataset does not cover keeps the base
+profile's multiplier, and the profile header says which bands those are. `docs/data-sources.md`
+holds the licences, checksums and per-profile realism results.
 
 Public insurance datasets almost never contain payment history. Payment behaviour therefore stays **assumed**, and the documentation says so. Analyses built on it are labelled as being based on simulated behaviour.
 
@@ -1511,7 +1524,7 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 
 ## 17. Open questions for review
 
-**No open question blocks Milestone 1.** Decided so far: Q4 (v0.2); Q2 and Q9 (v0.3); Q1, Q3 and Q13 (v0.4); Q14 (v0.5). The remaining questions can be answered during the milestones that need them.
+**No open question blocks Milestone 1.** Decided so far: Q4 (v0.2); Q2 and Q9 (v0.3); Q1, Q3 and Q13 (v0.4); Q14 (v0.5); Q11 (v0.11). The remaining questions can be answered during the milestones that need them.
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -1519,7 +1532,7 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 | Q2 | ~~Claims access path?~~ **Decided (v0.3):** a Claims API in `claims-service` (Spring Boot) with keyset paging and rate limits, used from M2 (§4.5, ADR-021). Direct MongoDB access only in M1 and the NiFi POC. | — |
 | Q3 | ~~Bronze CDC format?~~ **Decided (v0.4):** append-only Apache Iceberg tables, written by Spark Structured Streaming, which also upserts into Silver (ADR-003, §5.2). | — |
 | Q4 | ~~External data source: include one?~~ **Decided (v0.2):** yes. Public reference files through a landing zone, starting in M2 with `external.country_region` and an optional `external.market_benchmark` (§5.5). Public datasets also calibrate the generator (§4.6.3). | — |
-| Q11 | Which public datasets will you use for calibration? Shortlist in M1 using the criteria in §4.6.3. | One HEALTH-premium dataset and one AUTO-claims dataset; keep everything else on `default.yaml` assumptions |
+| Q11 | ~~Which public datasets for calibration?~~ **Decided (v0.11):** the Medical Cost Personal Datasets (DbCL-1.0) for HEALTH premiums by age, and the Analytics Vidhya Nov'22 Insurance Claims Dataset (CC0-1.0) for AUTO claim frequency. Both are recorded with licence, origin and checksum in `docs/data-sources.md`; everything else stays on `default.yaml` assumptions. | — |
 | Q12 | Use `seed --from-dataset` at all, or calibration only? | Calibration only for M1; add `--from-dataset` later only if the demo benefits from "real-looking" history |
 | Q13 | ~~Java version and build tool?~~ **Decided (v0.4):** Java 21 LTS, Maven with `pom.xml` (ADR-023, §15.4.3). | — |
 | Q14 | ~~Bucket layout?~~ **Decided (v0.5):** one bucket per layer (`landing`, `bronze`, `silver`, `gold`, `platform`) with bucket-scoped permissions (ADR-024, §6.1). | — |
