@@ -1,0 +1,346 @@
+# Calibrated generator profile (spec §4.6.3), fitted from: Medical Cost Personal Datasets (insurance.csv, 1,337 rows)
+# Source: https://www.kaggle.com/datasets/mirichoi0218/insurance
+# Licence: DbCL-1.0 (http://opendatacommons.org/licenses/dbcl/1.0/)
+# Every parameter NOT listed under provenance.calibrated is an assumption carried
+# over from the base profile. The raw dataset is not committed; see
+# docs/data-sources.md for the checksum and how to reproduce this file.
+#
+# policies.annual_premium.HEALTH: reference band 35+ (n=314), age multipliers [0.29, 0.58, 1.0, 1.6, 2.1]; no rows for band(s) 65, which keep the base multipliers
+profile: health_medical_cost
+version: 1
+provenance:
+  dataset: medical_cost
+  title: Medical Cost Personal Datasets (insurance.csv, 1,337 rows)
+  source: https://www.kaggle.com/datasets/mirichoi0218/insurance
+  licence: DbCL-1.0
+  downloaded: '2026-12-13'
+  sha256:
+    insurance.csv: 505c1cbc2e63d0363bac59501563df2530aadf4cdb9cfee226f4ef32f5468281
+  calibrated:
+  - policies.annual_premium.HEALTH
+  assumed:
+  - policies.type_mix, billing_frequency_mix, lines_per_customer, renewal and cancellation rates
+  - policies.annual_premium for AUTO, HOME, LIFE and TRAVEL
+  - payments (the dataset has no payment history)
+  - claims.amount_by_type, approval_rate, processing (medical charges are not insurance claims)
+  - customers.age_at_as_of, country_mix (the dataset has US regions only)
+  notes: HEALTH premiums by age band, fitted to annual medical charges of non-smoking US policyholders. The dataset
+    is a US sample of 1,337 people and its age range stops at 64.
+history:
+  years: 3
+customers:
+  age_at_as_of:
+    p0: 18
+    p10: 24
+    p25: 31
+    p50: 42
+    p75: 55
+    p90: 66
+    p100: 90
+  country_mix:
+    US: 0.4
+    CA: 0.15
+    GB: 0.15
+    AU: 0.1
+    DE: 0.1
+    FR: 0.1
+  has_phone: 0.85
+  has_address: 0.95
+  update_rate_per_year: 0.15
+policies:
+  lines_per_customer:
+    1: 0.6
+    2: 0.28
+    3: 0.12
+  type_mix:
+    AUTO: 0.35
+    HOME: 0.25
+    HEALTH: 0.2
+    LIFE: 0.1
+    TRAVEL: 0.1
+  billing_frequency_mix:
+    MONTHLY: 0.7
+    QUARTERLY: 0.2
+    ANNUAL: 0.1
+  term_months: 12
+  lead_days:
+    p0: 0
+    p50: 3
+    p100: 14
+  renewal_rate: 0.8
+  cancellation_rate_per_year: 0.04
+  annual_premium:
+    AUTO:
+      p0: 300
+      p10: 520
+      p50: 950
+      p90: 1900
+      p100: 4500
+    HOME:
+      p0: 250
+      p10: 600
+      p50: 1300
+      p90: 2600
+      p100: 6000
+    HEALTH:
+      p0: 4400
+      p10: 5517
+      p50: 7532
+      p90: 10232
+      p100: 32109
+    LIFE:
+      p0: 120
+      p10: 220
+      p50: 480
+      p90: 1300
+      p100: 4000
+    TRAVEL:
+      p0: 40
+      p10: 70
+      p50: 150
+      p90: 320
+      p100: 800
+  age_bands:
+  - 18
+  - 25
+  - 35
+  - 50
+  - 65
+  age_multiplier:
+    AUTO:
+    - 1.6
+    - 1.15
+    - 1.0
+    - 0.95
+    - 1.1
+    HOME:
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    HEALTH:
+    - 0.29
+    - 0.58
+    - 1.0
+    - 1.6
+    - 2.1
+    LIFE:
+    - 0.5
+    - 0.7
+    - 1.0
+    - 1.9
+    - 3.5
+    TRAVEL:
+    - 0.9
+    - 1.0
+    - 1.0
+    - 1.1
+    - 1.5
+payments:
+  billing_lead_days: 14
+  behaviour_segments:
+    on_time:
+      share: 0.85
+      late_prob: 0.03
+      default_prob: 0.0
+    sometimes_late:
+      share: 0.12
+      late_prob: 0.35
+      default_prob: 0.003
+    chronically_late:
+      share: 0.03
+      late_prob: 0.8
+      default_prob: 0.03
+  paid_days_before_due:
+    p0: 0
+    p50: 2
+    p100: 10
+  days_late:
+    p0: 1
+    p50: 8
+    p90: 30
+    p100: 75
+  failed_attempt_given_late: 0.5
+  lapse_after_days: 60
+  method_mix:
+    CARD: 0.55
+    DIRECT_DEBIT: 0.3
+    BANK_TRANSFER: 0.15
+  refund_rate: 0.005
+  refund_after_days:
+    p0: 1
+    p50: 10
+    p100: 45
+claims:
+  frequency_per_policy_year:
+    AUTO: 0.12
+    HOME: 0.05
+    HEALTH: 0.3
+    LIFE: 0.004
+    TRAVEL: 0.06
+  type_mix:
+    AUTO:
+      COLLISION: 0.6
+      THEFT: 0.15
+      GLASS: 0.25
+    HOME:
+      FIRE: 0.15
+      WATER_DAMAGE: 0.55
+      THEFT: 0.3
+    HEALTH:
+      HOSPITALIZATION: 0.25
+      OUTPATIENT: 0.75
+    LIFE:
+      DEATH: 0.8
+      CRITICAL_ILLNESS: 0.2
+    TRAVEL:
+      TRIP_CANCELLATION: 0.45
+      MEDICAL_ABROAD: 0.3
+      LOST_BAGGAGE: 0.25
+  amount_by_type:
+    COLLISION:
+      p0: 200
+      p10: 450
+      p50: 2100
+      p90: 9800
+      p100: 40000
+    THEFT:
+      p0: 100
+      p10: 300
+      p50: 1500
+      p90: 7000
+      p100: 30000
+    GLASS:
+      p0: 80
+      p10: 150
+      p50: 400
+      p90: 900
+      p100: 2500
+    FIRE:
+      p0: 500
+      p10: 2000
+      p50: 12000
+      p90: 60000
+      p100: 250000
+    WATER_DAMAGE:
+      p0: 200
+      p10: 800
+      p50: 3500
+      p90: 15000
+      p100: 60000
+    HOSPITALIZATION:
+      p0: 500
+      p10: 1500
+      p50: 6000
+      p90: 25000
+      p100: 120000
+    OUTPATIENT:
+      p0: 30
+      p10: 60
+      p50: 250
+      p90: 900
+      p100: 4000
+    DEATH:
+      p0: 10000
+      p10: 25000
+      p50: 100000
+      p90: 400000
+      p100: 1000000
+    CRITICAL_ILLNESS:
+      p0: 5000
+      p10: 10000
+      p50: 40000
+      p90: 150000
+      p100: 500000
+    TRIP_CANCELLATION:
+      p0: 50
+      p10: 150
+      p50: 700
+      p90: 2500
+      p100: 8000
+    MEDICAL_ABROAD:
+      p0: 100
+      p10: 300
+      p50: 1800
+      p90: 12000
+      p100: 60000
+    LOST_BAGGAGE:
+      p0: 50
+      p10: 100
+      p50: 450
+      p90: 1500
+      p100: 3000
+  approval_rate:
+    COLLISION: 0.85
+    THEFT: 0.7
+    GLASS: 0.95
+    FIRE: 0.8
+    WATER_DAMAGE: 0.75
+    HOSPITALIZATION: 0.9
+    OUTPATIENT: 0.92
+    DEATH: 0.97
+    CRITICAL_ILLNESS: 0.85
+    TRIP_CANCELLATION: 0.65
+    MEDICAL_ABROAD: 0.88
+    LOST_BAGGAGE: 0.8
+  filing_delay_days:
+    p0: 0
+    p50: 2
+    p90: 10
+    p100: 30
+  review_after_days:
+    p0: 0
+    p50: 1
+    p100: 5
+  processing_days:
+    p0: 1
+    p50: 6
+    p90: 21
+    p100: 60
+  approved_ratio:
+    p0: 0.4
+    p50: 0.92
+    p100: 1.0
+  payout_after_days:
+    p0: 1
+    p50: 4
+    p100: 14
+  documents_per_claim:
+    0: 0.3
+    1: 0.4
+    2: 0.2
+    3: 0.1
+  document_types:
+  - PHOTO
+  - INVOICE
+  - POLICE_REPORT
+  - MEDICAL_REPORT
+  adjusters: 25
+defects:
+  email_case_or_whitespace: 0.1
+  email_invalid: 0.01
+  email_missing: 0.02
+  dob_implausible: 0.005
+  policy_end_before_start: 0.003
+  policy_orphan_customer: 0.005
+  claim_approved_over_amount: 0.003
+simulate:
+  action_weights:
+    sign_up: 8
+    sell_policy: 7
+    activate_policy: 8
+    bill_payment: 22
+    settle_payment: 22
+    refund_payment: 0.5
+    file_claim: 5
+    advance_claim: 12
+    update_customer: 4
+    delete_customer: 0.5
+    cancel_policy: 1
+    expire_policy: 3
+    lapse_policy: 1
+    invalid_operation: 2
+  defects:
+    email_case_or_whitespace: 0.1
+    email_invalid: 0.01
