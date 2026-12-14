@@ -1,0 +1,126 @@
+{
+  "started_at": "2026-12-14T16:23:01+00:00",
+  "spark_join": "broadcast",
+  "environment": {
+    "host": {
+      "os": "Windows-11-10.0.26300-SP0",
+      "cpu": "12th Gen Intel(R) Core(TM) i5-12500H",
+      "machine": "AMD64"
+    },
+    "docker": {
+      "server_version": "29.5.2",
+      "kernel": "6.6.87.2-microsoft-standard-WSL2",
+      "vm_cpus": 4,
+      "vm_memory_bytes": 6215147520
+    },
+    "pandas_limits": "--cpus 2 --memory 4g --memory-swap 4g",
+    "spark_cluster": {
+      "SPARK_WORKER_CORES": "2",
+      "SPARK_WORKER_MEMORY": "2g",
+      "SPARK_DRIVER_MEMORY": "1g",
+      "SPARK_EXECUTOR_MEMORY": "1536m"
+    }
+  },
+  "data": {
+    "10m": {
+      "scale": "10m",
+      "payments": 10000000,
+      "policies": 1480082,
+      "customers": 633698,
+      "payment_files": 10,
+      "seed": 20261211,
+      "as_of": "2026-12-11",
+      "profile": "default (no defects)",
+      "seconds": 690.1
+    }
+  },
+  "results": {
+    "10m": {
+      "spark": {
+        "summary": {
+          "runs": 3,
+          "median_wall_seconds": 51.23,
+          "median_work_seconds": 34.4,
+          "max_peak_gib": 2.39
+        },
+        "runs": [
+          {
+            "engine": "spark",
+            "scale": "10m",
+            "join": "broadcast",
+            "session_seconds": 8.75,
+            "work_seconds": 34.4,
+            "steps": {
+              "read": 6.95,
+              "revenue": 15.97,
+              "delinquency": 2.91,
+              "customer_payments": 7.28
+            },
+            "driver_peak_bytes": 941572096,
+            "conf": {
+              "spark.master": "spark://spark-master:7077",
+              "spark.driver.memory": "1g",
+              "spark.executor.memory": "1536m",
+              "spark.sql.shuffle.partitions": "8",
+              "spark.sql.adaptive.enabled": "true",
+              "spark.sql.autoBroadcastJoinThreshold": "10485760b"
+            },
+            "wall_seconds": 55.73,
+            "worker_peak_bytes": 1537482752,
+            "peak_bytes": 2479054848
+          },
+          {
+            "engine": "spark",
+            "scale": "10m",
+            "join": "broadcast",
+            "session_seconds": 7.56,
+            "work_seconds": 34.66,
+            "steps": {
+              "read": 6.66,
+              "revenue": 16.61,
+              "delinquency": 2.35,
+              "customer_payments": 7.81
+            },
+            "driver_peak_bytes": 940072960,
+            "conf": {
+              "spark.master": "spark://spark-master:7077",
+              "spark.driver.memory": "1g",
+              "spark.executor.memory": "1536m",
+              "spark.sql.shuffle.partitions": "8",
+              "spark.sql.adaptive.enabled": "true",
+              "spark.sql.autoBroadcastJoinThreshold": "10485760b"
+            },
+            "wall_seconds": 51.23,
+            "worker_peak_bytes": 1619992576,
+            "peak_bytes": 2560065536
+          },
+          {
+            "engine": "spark",
+            "scale": "10m",
+            "join": "broadcast",
+            "session_seconds": 7.52,
+            "work_seconds": 31.94,
+            "steps": {
+              "read": 6.55,
+              "revenue": 13.86,
+              "delinquency": 2.28,
+              "customer_payments": 8.01
+            },
+            "driver_peak_bytes": 954212352,
+            "conf": {
+              "spark.master": "spark://spark-master:7077",
+              "spark.driver.memory": "1g",
+              "spark.executor.memory": "1536m",
+              "spark.sql.shuffle.partitions": "8",
+              "spark.sql.adaptive.enabled": "true",
+              "spark.sql.autoBroadcastJoinThreshold": "10485760b"
+            },
+            "wall_seconds": 50.72,
+            "worker_peak_bytes": 1613778944,
+            "peak_bytes": 2567991296
+          }
+        ]
+      }
+    }
+  }
+}

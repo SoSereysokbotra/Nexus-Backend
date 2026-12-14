@@ -1,0 +1,209 @@
+# Benchmark revenue join at 10M payments, --join auto: final adaptive plan (benchmarks/spark_job.py --explain)
+== Physical Plan ==
+AdaptiveSparkPlan (36)
++- == Final Plan ==
+   ResultQueryStage (23)
+   +- * Project (22)
+      +- * HashAggregate (21)
+         +- AQEShuffleRead (20)
+            +- ShuffleQueryStage (19), Statistics(sizeInBytes=56.4 KiB, rowCount=555)
+               +- Exchange (18)
+                  +- * HashAggregate (17)
+                     +- * Project (16)
+                        +- * SortMergeJoin Inner (15)
+                           :- * Sort (7)
+                           :  +- AQEShuffleRead (6)
+                           :     +- ShuffleQueryStage (5), Statistics(sizeInBytes=521.6 MiB, rowCount=9.77E+6)
+                           :        +- Exchange (4)
+                           :           +- * Filter (3)
+                           :              +- * ColumnarToRow (2)
+                           :                 +- Scan parquet  (1)
+                           +- * Sort (14)
+                              +- AQEShuffleRead (13)
+                                 +- ShuffleQueryStage (12), Statistics(sizeInBytes=45.2 MiB, rowCount=1.48E+6)
+                                    +- Exchange (11)
+                                       +- * Filter (10)
+                                          +- * ColumnarToRow (9)
+                                             +- Scan parquet  (8)
++- == Initial Plan ==
+   Project (35)
+   +- HashAggregate (34)
+      +- Exchange (33)
+         +- HashAggregate (32)
+            +- Project (31)
+               +- SortMergeJoin Inner (30)
+                  :- Sort (26)
+                  :  +- Exchange (25)
+                  :     +- Filter (24)
+                  :        +- Scan parquet  (1)
+                  +- Sort (29)
+                     +- Exchange (28)
+                        +- Filter (27)
+                           +- Scan parquet  (8)
+
+
+(1) Scan parquet 
+Output [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+Batched: true
+Location: InMemoryFileIndex [s3a://platform/benchmarks/data/10m/payments]
+PushedFilters: [In(status, [COMPLETED,REFUNDED]), IsNotNull(policy_id)]
+ReadSchema: struct<policy_id:bigint,amount:decimal(12,2),payment_date:timestamp,status:string>
+
+(2) ColumnarToRow [codegen id : 1]
+Input [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+
+(3) Filter [codegen id : 1]
+Input [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+Condition : (status#7 IN (COMPLETED,REFUNDED) AND isnotnull(policy_id#1L))
+
+(4) Exchange
+Input [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+Arguments: hashpartitioning(policy_id#1L, 8), ENSURE_REQUIREMENTS, [plan_id=81]
+
+(5) ShuffleQueryStage
+Output [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+Arguments: 0
+
+(6) AQEShuffleRead
+Input [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+Arguments: coalesced
+
+(7) Sort [codegen id : 3]
+Input [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+Arguments: [policy_id#1L ASC NULLS FIRST], false, 0
+
+(8) Scan parquet 
+Output [2]: [policy_id#8L, policy_type#10]
+Batched: true
+Location: InMemoryFileIndex [s3a://platform/benchmarks/data/10m/policies]
+PushedFilters: [IsNotNull(policy_id)]
+ReadSchema: struct<policy_id:bigint,policy_type:string>
+
+(9) ColumnarToRow [codegen id : 2]
+Input [2]: [policy_id#8L, policy_type#10]
+
+(10) Filter [codegen id : 2]
+Input [2]: [policy_id#8L, policy_type#10]
+Condition : isnotnull(policy_id#8L)
+
+(11) Exchange
+Input [2]: [policy_id#8L, policy_type#10]
+Arguments: hashpartitioning(policy_id#8L, 8), ENSURE_REQUIREMENTS, [plan_id=98]
+
+(12) ShuffleQueryStage
+Output [2]: [policy_id#8L, policy_type#10]
+Arguments: 1
+
+(13) AQEShuffleRead
+Input [2]: [policy_id#8L, policy_type#10]
+Arguments: coalesced
+
+(14) Sort [codegen id : 4]
+Input [2]: [policy_id#8L, policy_type#10]
+Arguments: [policy_id#8L ASC NULLS FIRST], false, 0
+
+(15) SortMergeJoin [codegen id : 5]
+Left keys [1]: [policy_id#1L]
+Right keys [1]: [policy_id#8L]
+Join type: Inner
+Join condition: None
+
+(16) Project [codegen id : 5]
+Output [4]: [amount#3, status#7, policy_type#10, trunc(cast(payment_date#5 as date), month) AS _groupingexpression#66]
+Input [6]: [policy_id#1L, amount#3, payment_date#5, status#7, policy_id#8L, policy_type#10]
+
+(17) HashAggregate [codegen id : 5]
+Input [4]: [amount#3, status#7, policy_type#10, _groupingexpression#66]
+Keys [2]: [_groupingexpression#66, policy_type#10]
+Functions [3]: [partial_count(1), partial_sum(amount#3), partial_sum(CASE WHEN (status#7 = REFUNDED) THEN amount#3 ELSE 0.00 END)]
+Aggregate Attributes [5]: [count#67L, sum#68, isEmpty#69, sum#70, isEmpty#71]
+Results [7]: [_groupingexpression#66, policy_type#10, count#72L, sum#73, isEmpty#74, sum#75, isEmpty#76]
+
+(18) Exchange
+Input [7]: [_groupingexpression#66, policy_type#10, count#72L, sum#73, isEmpty#74, sum#75, isEmpty#76]
+Arguments: hashpartitioning(_groupingexpression#66, policy_type#10, 8), ENSURE_REQUIREMENTS, [plan_id=200]
+
+(19) ShuffleQueryStage
+Output [7]: [_groupingexpression#66, policy_type#10, count#72L, sum#73, isEmpty#74, sum#75, isEmpty#76]
+Arguments: 2
+
+(20) AQEShuffleRead
+Input [7]: [_groupingexpression#66, policy_type#10, count#72L, sum#73, isEmpty#74, sum#75, isEmpty#76]
+Arguments: coalesced
+
+(21) HashAggregate [codegen id : 6]
+Input [7]: [_groupingexpression#66, policy_type#10, count#72L, sum#73, isEmpty#74, sum#75, isEmpty#76]
+Keys [2]: [_groupingexpression#66, policy_type#10]
+Functions [3]: [count(1), sum(amount#3), sum(CASE WHEN (status#7 = REFUNDED) THEN amount#3 ELSE 0.00 END)]
+Aggregate Attributes [3]: [count(1)#32L, sum(amount#3)#33, sum(CASE WHEN (status#7 = REFUNDED) THEN amount#3 ELSE 0.00 END)#34]
+Results [5]: [_groupingexpression#66 AS month#19, policy_type#10, count(1)#32L AS payments#20L, sum(amount#3)#33 AS gross#21, sum(CASE WHEN (status#7 = REFUNDED) THEN amount#3 ELSE 0.00 END)#34 AS refunds#22]
+
+(22) Project [codegen id : 6]
+Output [6]: [month#19, policy_type#10, payments#20L, gross#21, refunds#22, (gross#21 - refunds#22) AS net#35]
+Input [5]: [month#19, policy_type#10, payments#20L, gross#21, refunds#22]
+
+(23) ResultQueryStage
+Output [6]: [month#19, policy_type#10, payments#20L, gross#21, refunds#22, net#35]
+Arguments: 3
+
+(24) Filter
+Input [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+Condition : (status#7 IN (COMPLETED,REFUNDED) AND isnotnull(policy_id#1L))
+
+(25) Exchange
+Input [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+Arguments: hashpartitioning(policy_id#1L, 8), ENSURE_REQUIREMENTS, [plan_id=41]
+
+(26) Sort
+Input [4]: [policy_id#1L, amount#3, payment_date#5, status#7]
+Arguments: [policy_id#1L ASC NULLS FIRST], false, 0
+
+(27) Filter
+Input [2]: [policy_id#8L, policy_type#10]
+Condition : isnotnull(policy_id#8L)
+
+(28) Exchange
+Input [2]: [policy_id#8L, policy_type#10]
+Arguments: hashpartitioning(policy_id#8L, 8), ENSURE_REQUIREMENTS, [plan_id=42]
+
+(29) Sort
+Input [2]: [policy_id#8L, policy_type#10]
+Arguments: [policy_id#8L ASC NULLS FIRST], false, 0
+
+(30) SortMergeJoin
+Left keys [1]: [policy_id#1L]
+Right keys [1]: [policy_id#8L]
+Join type: Inner
+Join condition: None
+
+(31) Project
+Output [4]: [amount#3, status#7, policy_type#10, trunc(cast(payment_date#5 as date), month) AS _groupingexpression#66]
+Input [6]: [policy_id#1L, amount#3, payment_date#5, status#7, policy_id#8L, policy_type#10]
+
+(32) HashAggregate
+Input [4]: [amount#3, status#7, policy_type#10, _groupingexpression#66]
+Keys [2]: [_groupingexpression#66, policy_type#10]
+Functions [3]: [partial_count(1), partial_sum(amount#3), partial_sum(CASE WHEN (status#7 = REFUNDED) THEN amount#3 ELSE 0.00 END)]
+Aggregate Attributes [5]: [count#67L, sum#68, isEmpty#69, sum#70, isEmpty#71]
+Results [7]: [_groupingexpression#66, policy_type#10, count#72L, sum#73, isEmpty#74, sum#75, isEmpty#76]
+
+(33) Exchange
+Input [7]: [_groupingexpression#66, policy_type#10, count#72L, sum#73, isEmpty#74, sum#75, isEmpty#76]
+Arguments: hashpartitioning(_groupingexpression#66, policy_type#10, 8), ENSURE_REQUIREMENTS, [plan_id=49]
+
+(34) HashAggregate
+Input [7]: [_groupingexpression#66, policy_type#10, count#72L, sum#73, isEmpty#74, sum#75, isEmpty#76]
+Keys [2]: [_groupingexpression#66, policy_type#10]
+Functions [3]: [count(1), sum(amount#3), sum(CASE WHEN (status#7 = REFUNDED) THEN amount#3 ELSE 0.00 END)]
+Aggregate Attributes [3]: [count(1)#32L, sum(amount#3)#33, sum(CASE WHEN (status#7 = REFUNDED) THEN amount#3 ELSE 0.00 END)#34]
+Results [5]: [_groupingexpression#66 AS month#19, policy_type#10, count(1)#32L AS payments#20L, sum(amount#3)#33 AS gross#21, sum(CASE WHEN (status#7 = REFUNDED) THEN amount#3 ELSE 0.00 END)#34 AS refunds#22]
+
+(35) Project
+Output [6]: [month#19, policy_type#10, payments#20L, gross#21, refunds#22, (gross#21 - refunds#22) AS net#35]
+Input [5]: [month#19, policy_type#10, payments#20L, gross#21, refunds#22]
+
+(36) AdaptiveSparkPlan
+Output [6]: [month#19, policy_type#10, payments#20L, gross#21, refunds#22, net#35]
+Arguments: isFinalPlan=true
+
+
