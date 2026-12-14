@@ -12,3 +12,4 @@ include:
   - infrastructure/compose/sources.yml
   - infrastructure/compose/apps.yml
   - infrastructure/compose/catalog.yml
+  - infrastructure/compose/spark.yml

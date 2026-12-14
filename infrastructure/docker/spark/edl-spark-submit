@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Entrypoint of the Spark image (spec §15.4.2): turn the container's environment into the
+# spark-submit flags the platform's jobs need, then run the job.
+#
+#     docker compose --profile spark run --rm spark \
+#         /opt/edl/processing/silver/build.py --tables country_region,customers
+#
+# Everything comes from .env, so no bucket name, endpoint or credential is written in a
+# job. The Spark batch component's key pair is used (§6.1): it reads Bronze and writes
+# Silver, Gold and platform.
+set -euo pipefail
+
+: "${S3_ENDPOINT:?S3_ENDPOINT is not set}"
+: "${S3_ACCESS_KEY_SPARK_BATCH:?S3_ACCESS_KEY_SPARK_BATCH is not set}"
+: "${S3_SECRET_KEY_SPARK_BATCH:?S3_SECRET_KEY_SPARK_BATCH is not set}"
+: "${BUCKET_BRONZE:?BUCKET_BRONZE is not set}"
+: "${BUCKET_SILVER:?BUCKET_SILVER is not set}"
+: "${BUCKET_GOLD:?BUCKET_GOLD is not set}"
+: "${BUCKET_PLATFORM:?BUCKET_PLATFORM is not set}"
+: "${HIVE_METASTORE_URI:?HIVE_METASTORE_URI is not set}"
+
+MASTER="${SPARK_MASTER:-local[2]}"
+DRIVER_MEMORY="${SPARK_DRIVER_MEMORY:-1536m}"
+
+common=(
+  --master "$MASTER"
+  --driver-memory "$DRIVER_MEMORY"
+  --conf spark.ui.enabled=false
+  # One storage configuration for Spark, Iceberg and plain Parquet (§15.4.2).
+  --conf spark.hadoop.fs.s3a.endpoint="$S3_ENDPOINT"
+  --conf spark.hadoop.fs.s3a.endpoint.region="${S3_REGION:-us-east-1}"
+  --conf spark.hadoop.fs.s3a.path.style.access=true
+  --conf spark.hadoop.fs.s3a.connection.ssl.enabled=false
+  --conf spark.hadoop.fs.s3a.access.key="$S3_ACCESS_KEY_SPARK_BATCH"
+  --conf spark.hadoop.fs.s3a.secret.key="$S3_SECRET_KEY_SPARK_BATCH"
+  --conf spark.hadoop.fs.s3a.aws.credentials.provider=org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider
+  --conf spark.hadoop.fs.s3a.committer.name=directory
+  # The directory committer stages uploads on local disk before the S3 multipart upload;
+  # /opt/edl is mounted read-only into the job, so staging goes to the container's /tmp.
+  --conf spark.hadoop.fs.s3a.committer.staging.tmp.path=/tmp/spark-staging
+  --conf spark.sql.sources.commitProtocolClass=org.apache.spark.internal.io.cloud.PathOutputCommitProtocol
+  --conf spark.sql.parquet.output.committer.class=org.apache.spark.internal.io.cloud.BindingParquetOutputCommitter
+  # Iceberg over the Hive Metastore, with HadoopFileIO (§15.4.2).
+  --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+  --conf spark.sql.catalog.lake=org.apache.iceberg.spark.SparkCatalog
+  --conf spark.sql.catalog.lake.type=hive
+  --conf spark.sql.catalog.lake.uri="$HIVE_METASTORE_URI"
+  --conf spark.sql.catalog.lake.warehouse="s3a://${BUCKET_PLATFORM}/warehouse/"
+  --conf spark.sql.catalog.lake.io-impl=org.apache.iceberg.hadoop.HadoopFileIO
+  --conf spark.sql.defaultCatalog=lake
+  # Fail a stuck metastore call instead of hanging a job forever (seconds).
+  --conf spark.hadoop.hive.metastore.client.socket.timeout=60
+  --conf spark.hadoop.hive.metastore.client.connect.retry.delay=2
+  --conf spark.sql.shuffle.partitions="${SPARK_SHUFFLE_PARTITIONS:-8}"
+  --conf spark.sql.adaptive.enabled=true
+  # Times are UTC everywhere (§13).
+  --conf spark.sql.session.timeZone=UTC
+)
+
+# The platform's bucket names reach the jobs as environment variables, never as literals.
+export BUCKET_BRONZE BUCKET_SILVER BUCKET_GOLD BUCKET_PLATFORM
+if [ -n "${BUCKET_LANDING:-}" ]; then export BUCKET_LANDING; fi
+
+exec /opt/spark/bin/spark-submit "${common[@]}" "$@"
