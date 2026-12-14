@@ -209,8 +209,14 @@ class WorldBuilder:
         p = self.profile.customers
         age = p.age_at_as_of.sample(rng)
         dob = self.as_of - timedelta(days=math.floor(age * DAYS_PER_YEAR))
-        # Registered within the history window, and never before turning 18.
-        window = min(self.profile.history_years * DAYS_PER_YEAR, max((age - 18) * DAYS_PER_YEAR, 1))
+        # Registered within the history window, and never before the 18th birthday as the
+        # calendar counts it, which is how CUS-003 counts it (365.25-day years can land a day
+        # or two early and make an injected-looking defect out of a clean customer).
+        adult_from = add_months(dob, 18 * 12)
+        if adult_from >= self.as_of:  # sampled at exactly 18: 18 by the calendar on the last day
+            dob = add_months(self.as_of - timedelta(days=1), -18 * 12)
+            adult_from = add_months(dob, 18 * 12)
+        window = min(self.profile.history_years * DAYS_PER_YEAR, max((self.as_of - adult_from).days, 1))
         registration = self.as_of - timedelta(days=1 + math.floor(rng.random() * window))
         created = self._time_on(registration, rng)
 
@@ -267,7 +273,9 @@ class WorldBuilder:
             elif kind == "too_young":
                 c.date_of_birth = self.as_of - timedelta(days=rng.randint(1, 17 * 365))
             else:
-                c.date_of_birth = self.as_of - timedelta(days=rng.randint(111 * 366, 130 * 366))
+                # Over 110 at registration, where CUS-003 measures the age; measured at the
+                # as-of date instead, a customer who registered years ago could still pass.
+                c.date_of_birth = c.registration_date - timedelta(days=rng.randint(111 * 366, 130 * 366))
             self._record("dob_implausible", "customer", c.customer_id, "date_of_birth", c.date_of_birth.isoformat())
 
     # ---- policies

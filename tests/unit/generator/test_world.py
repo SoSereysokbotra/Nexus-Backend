@@ -194,9 +194,30 @@ def test_defect_rates_and_manifest_entries(world):
                 if d.defect == "email_invalid":
                     assert not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", c.email)
             else:
-                age = (AS_OF - c.date_of_birth).days / 365.25
-                assert age < 18 or age > 110
+                assert fails_cus_003(c), f"customer {c.customer_id}: injected birth date passes CUS-003"
         assert d.expected
+
+
+def fails_cus_003(customer) -> bool:
+    """CUS-003 of ``data-quality/rules/customers.yaml``, in Python: born by the as-of date and
+    18 to 110 years old at ``registration_date``, counted in calendar months as Spark's
+    ``months_between(registration_date, date_of_birth) BETWEEN 216 AND 1320`` counts them."""
+    dob, registered = customer.date_of_birth, customer.registration_date
+    if dob is None:
+        return False
+    return dob > AS_OF or not add_months(dob, 18 * 12) <= registered <= add_months(dob, 110 * 12)
+
+
+def test_the_age_rule_fails_exactly_the_injected_birth_dates():
+    """± 0 for a deterministic defect (§18 M2), on the seed the lake was loaded from: every
+    injected birth date fails CUS-003, and no clean customer does. A clean customer used to
+    register a day before turning 18, and an injected "too old" birth date was measured at the
+    as-of date instead of at registration."""
+    builder, bundles = build(seed=20261211, size=10_000)
+    injected = {int(d.key) for d in builder.defects if d.defect == "dob_implausible"}
+    failing = {b.customer.customer_id for b in bundles if fails_cus_003(b.customer)}
+    assert injected
+    assert failing == injected, f"missed {sorted(injected - failing)}, extra {sorted(failing - injected)}"
 
 
 def test_clean_profile_injects_nothing():
