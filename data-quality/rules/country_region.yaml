@@ -1,0 +1,18 @@
+# Data-quality rules for external.country_region (spec §8.2 EXT-002).
+#
+# The file ingestion job already checks the header and the types of a delivered file (§5.5);
+# these rules run on the rows that reached Bronze, so a contract can evolve without the whole
+# file being lost.
+#
+# Uniqueness of country_code is not a rule here: the primary key of the table and the MERGE
+# into it keep one row per code, so a duplicate cannot reach Silver.
+
+- id: EXT-002
+  entity: country_region
+  check: expr
+  expression: >
+    country_code RLIKE '^[A-Z]{2}$'
+    AND country_name IS NOT NULL
+    AND region IN ('Africa', 'Americas', 'Asia', 'Europe', 'Oceania')
+  severity: error
+  description: country_code must be an upper-case ISO 3166-1 alpha-2 code and region a UN M49 region

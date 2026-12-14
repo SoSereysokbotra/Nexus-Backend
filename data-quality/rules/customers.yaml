@@ -1,0 +1,50 @@
+# Data-quality rules for crm.customers (spec §8.2).
+#
+# `error` rules quarantine the record (§8.4); `warn` rules count it and let it through.
+# CUS-004 and CUS-005 judge a value against a reference table and the rest of the data, so
+# they are reported as counts and never quarantine: a customer is not rejected because
+# another customer has the same email address.
+
+- id: CUS-001
+  entity: customers
+  check: not_null
+  columns: [customer_id, first_name, last_name, registration_date]
+  severity: error
+  description: customer_id, first_name, last_name and registration_date are required
+
+- id: CUS-002
+  entity: customers
+  check: regex
+  columns: [email]
+  pattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+  allow_null: true
+  severity: error
+  description: the email address must be valid after normalization
+
+- id: CUS-003
+  entity: customers
+  check: expr
+  # months_between counts months: 18 years is 216 months, 110 years is 1320.
+  expression: >
+    date_of_birth IS NULL
+    OR (date_of_birth <= current_date()
+        AND months_between(registration_date, date_of_birth) BETWEEN 216 AND 1320)
+  severity: error
+  description: the customer must be 18 to 110 years old at registration, born in the past
+
+- id: CUS-004
+  entity: customers
+  check: exists_in
+  columns: [country_code]
+  table: lake.silver.country_region
+  key: country_code
+  severity: warn
+  description: country_code must be in the ISO 3166 reference table
+
+- id: CUS-005
+  entity: customers
+  check: unique
+  columns: [email]
+  where: NOT _is_deleted
+  severity: warn
+  description: an email address must not appear on two live customers

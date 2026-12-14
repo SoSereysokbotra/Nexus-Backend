@@ -55,7 +55,7 @@ check_untyped_defs = true
 # Off: `cursor.fetchone()[0]` on queries that always return a row is the common case here.
 strict_optional = false
 warn_unused_ignores = true
-files = ["generator", "ingestion", "scripts"]
+files = ["generator", "ingestion", "processing", "scripts"]
 
 [tool.coverage.run]
 source = ["ingestion"]
