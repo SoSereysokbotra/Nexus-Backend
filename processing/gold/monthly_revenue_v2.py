@@ -20,16 +20,25 @@ are excluded and reported, as in v1 (§8.3).
 
 from __future__ import annotations
 
+from datetime import date
+
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from processing.gold.monthly_revenue import COLUMNS, INPUTS, MONEY, _month, excluded_payments
+from processing.gold.monthly_revenue import COLUMNS, INPUTS, MONEY, PARTITION, SNAPSHOT, _month, excluded_payments
 
 TABLE = "lake.gold.monthly_revenue_v2"
 TABLE_NAME = "monthly_revenue_v2"
 RECEIVED = ("COMPLETED", "REFUNDED")
 
-__all__ = ["COLUMNS", "INPUTS", "TABLE", "TABLE_NAME", "build", "excluded_payments"]
+__all__ = ["COLUMNS", "INPUTS", "PARTITION", "SNAPSHOT", "TABLE", "TABLE_NAME", "build", "excluded_payments", "frame"]
+
+
+def frame(spark, as_of: date) -> tuple[DataFrame, dict[str, int]]:
+    """The rows and the job's exclusions, as every Gold dataset gives them to the publisher."""
+    del as_of  # revenue is by the month money arrived; no as-of date in the definition
+    payments, policies = spark.table("lake.silver.payments"), spark.table("lake.silver.policies")
+    return build(payments, policies), {"excluded_payments": excluded_payments(payments, policies)}
 
 
 def build(payments: DataFrame, policies: DataFrame) -> DataFrame:

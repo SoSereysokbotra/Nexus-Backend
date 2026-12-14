@@ -22,6 +22,8 @@ unchanged, next to v2 (§7.4).
 
 from __future__ import annotations
 
+from datetime import date
+
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
@@ -29,6 +31,8 @@ TABLE = "lake.gold.monthly_revenue"
 TABLE_NAME = "monthly_revenue"
 # The Silver tables the dataset reads; the DQ gate judges each of them (§8.5).
 INPUTS = ("payment.payments", "policy.policies")
+PARTITION: str | None = None
+SNAPSHOT = False
 
 # The published shape, in order. Money is decimal(18,2): wide enough for a month of revenue.
 COLUMNS: tuple[tuple[str, str], ...] = (
@@ -88,3 +92,10 @@ def build(payments: DataFrame, policies: DataFrame) -> DataFrame:
 def excluded_payments(payments: DataFrame, policies: DataFrame) -> int:
     """Payments whose policy is not in Silver: left out of the metric, reported (§8.3, §7.4)."""
     return payments.join(policies.select("policy_id"), "policy_id", "left_anti").count()
+
+
+def frame(spark, as_of: date) -> tuple[DataFrame, dict[str, int]]:
+    """The rows and the job's exclusions, as every Gold dataset gives them to the publisher."""
+    del as_of  # revenue is by the month money arrived; no as-of date in the definition
+    payments, policies = spark.table("lake.silver.payments"), spark.table("lake.silver.policies")
+    return build(payments, policies), {"excluded_payments": excluded_payments(payments, policies)}

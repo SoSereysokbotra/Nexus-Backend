@@ -1,14 +1,25 @@
-"""Publish a Gold dataset after the DQ gate passes (spec §7.4, §8.5).
+"""Publish Gold datasets after the DQ gate passes (spec §7.4, §7.4.1, §8.5).
 
     docker compose --profile spark,catalog,lake run --rm spark \
-        /opt/edl/processing/gold/build.py --dataset monthly_revenue
+        /opt/edl/processing/gold/build.py --dataset all --as-of 2026-12-14
 
-The gate runs first and touches no table: if a Silver input is over the error rate, the job
-prints `BLOCKED` and exits non-zero, and the previous Gold snapshot stays live. Otherwise the
-dataset is recomputed in full and published with one `INSERT OVERWRITE`, which is one Iceberg
-commit, so a reader never sees a half-built table (§7.4).
+For each dataset the gate runs first and touches no table: if a Silver input is over the
+error rate, the job prints `BLOCKED` for that dataset, the previous Gold snapshot stays live,
+and the job exits non-zero after trying the rest. Otherwise the dataset is computed as of
+``--as-of`` (default: today, UTC) and published in one Iceberg commit, so a reader never
+sees a half-built table (§7.4):
+
+* a full dataset replaces all its rows;
+* a daily snapshot (``payment_delinquency``) replaces only its own ``as_of_date`` partition.
+
+Every commit records the as-of date in the Iceberg snapshot summary (``edl.as-of-date``), so
+the published table says which day it answers for.
 
 `--max-error-rate` is the gate threshold of §8.5: 0.05 by default, a share of rows.
+
+A dataset module gives the publisher its name, its Silver inputs, its columns, its
+partitioning and ``frame(spark, as_of) -> (rows, exclusions)``; the definitions live in the
+module and in ``processing.gold.terms``.
 """
 
 from __future__ import annotations
@@ -16,18 +27,34 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import UTC, date, datetime
 from types import ModuleType
 
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 
 from ingestion.metadata.store import MetadataStore
 from processing.common import paths, tables
-from processing.gold import gate, monthly_revenue, monthly_revenue_v2
+from processing.gold import (
+    claims_analytics,
+    customer_360,
+    gate,
+    monthly_revenue,
+    monthly_revenue_v2,
+    payment_delinquency,
+    policy_performance,
+)
 
+# In the order `--dataset all` publishes them.
 DATASETS: dict[str, ModuleType] = {
     "monthly_revenue": monthly_revenue,
     "monthly_revenue_v2": monthly_revenue_v2,
+    "customer_360": customer_360,
+    "claims_analytics": claims_analytics,
+    "policy_performance": policy_performance,
+    "payment_delinquency": payment_delinquency,
 }
+AS_OF_PROPERTY = "snapshot-property.edl.as-of-date"
 
 
 def share(value: str) -> float:
@@ -38,32 +65,42 @@ def share(value: str) -> float:
     return number
 
 
-def publish(dataset: ModuleType, *, spark: SparkSession, metadata: MetadataStore, max_error_rate: float) -> dict:
-    """Gates, rebuilds and overwrites one dataset; returns the job's summary line."""
+def publish(
+    dataset: ModuleType, *, spark: SparkSession, metadata: MetadataStore, max_error_rate: float, as_of: date
+) -> dict:
+    """Gates, rebuilds and publishes one dataset; returns the job's summary line."""
     rates = gate.check(metadata, dataset.INPUTS, threshold=max_error_rate)
 
-    payments = spark.table("lake.silver.payments")
-    policies = spark.table("lake.silver.policies")
-    excluded = dataset.excluded_payments(payments, policies)
-    frame = dataset.build(payments, policies).cache()
+    rows, excluded = dataset.frame(spark, as_of)
+    columns = [name for name, _ in dataset.COLUMNS]
+    rows = rows.select(*columns).cache()
     try:
-        rows = frame.count()
-        columns = [name for name, _ in dataset.COLUMNS]
+        count = rows.count()
         spark.sql(
             tables.create_columns_sql(
-                dataset.TABLE, dataset.COLUMNS, location=paths.table_location("gold", dataset.TABLE_NAME)
+                dataset.TABLE,
+                dataset.COLUMNS,
+                location=paths.table_location("gold", dataset.TABLE_NAME),
+                partition=dataset.PARTITION,
             )
         )
-        frame.select(*columns).createOrReplaceTempView("gold_source")
-        spark.sql(f"INSERT OVERWRITE {dataset.TABLE} SELECT {', '.join(columns)} FROM gold_source")
+        writer = rows.writeTo(dataset.TABLE).option(AS_OF_PROPERTY, as_of.isoformat())
+        if dataset.SNAPSHOT:
+            if count:
+                writer.overwritePartitions()
+            else:  # nothing overdue today: today's partition must be empty, not yesterday's rows
+                spark.sql(f"DELETE FROM {dataset.TABLE} WHERE {dataset.PARTITION} = DATE'{as_of.isoformat()}'")
+        else:
+            writer.overwrite(F.lit(True))
     finally:
-        frame.unpersist()
+        rows.unpersist()
 
     return {
         "dataset": dataset.TABLE_NAME,
         "status": "PUBLISHED",
-        "rows": rows,
-        "excluded_payments": excluded,
+        "as_of_date": as_of.isoformat(),
+        "rows": count,
+        "excluded": excluded,
         "gate": [rate.json() for rate in rates],
     }
 
@@ -71,9 +108,15 @@ def publish(dataset: ModuleType, *, spark: SparkSession, metadata: MetadataStore
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="processing.gold.build",
-        description="Publish a Gold dataset after the DQ gate (spec §7.4, §8.5).",
+        description="Publish Gold datasets after the DQ gate (spec §7.4, §8.5).",
     )
-    parser.add_argument("--dataset", required=True, choices=sorted(DATASETS))
+    parser.add_argument("--dataset", required=True, choices=[*DATASETS, "all"])
+    parser.add_argument(
+        "--as-of",
+        type=date.fromisoformat,
+        default=None,
+        help="the day the datasets answer for (default: today, UTC)",
+    )
     parser.add_argument(
         "--max-error-rate",
         type=share,
@@ -81,24 +124,30 @@ def main(argv: list[str] | None = None) -> int:
         help=f"fail the gate above this share of rejected rows (default: {gate.GATE_THRESHOLD:.0%})",
     )
     args = parser.parse_args(argv)
+    as_of = args.as_of or datetime.now(UTC).date()
+    names = list(DATASETS) if args.dataset == "all" else [args.dataset]
 
     spark = SparkSession.builder.appName(f"edl-publish-{args.dataset}").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
 
     failed = False
     with MetadataStore() as metadata:
-        try:
-            summary = publish(
-                DATASETS[args.dataset], spark=spark, metadata=metadata, max_error_rate=args.max_error_rate
-            )
-        except gate.GateError as err:
-            failed = True
-            print(json.dumps({"dataset": args.dataset, "status": "BLOCKED", "error": str(err)}))
-        except Exception as err:  # noqa: BLE001 - the job reports every failure the same way
-            failed = True
-            print(json.dumps({"dataset": args.dataset, "status": "FAILED", "error": f"{type(err).__name__}: {err}"}))
-        else:
-            print(json.dumps(summary, default=str))
+        for name in names:
+            try:
+                summary = publish(
+                    DATASETS[name], spark=spark, metadata=metadata, max_error_rate=args.max_error_rate, as_of=as_of
+                )
+            except gate.GateError as err:
+                failed = True
+                print(json.dumps({"dataset": name, "status": "BLOCKED", "error": str(err)}), flush=True)
+            except Exception as err:  # noqa: BLE001 - the job reports every failure the same way
+                failed = True
+                print(
+                    json.dumps({"dataset": name, "status": "FAILED", "error": f"{type(err).__name__}: {err}"}),
+                    flush=True,
+                )
+            else:
+                print(json.dumps(summary, default=str), flush=True)
     spark.stop()
     return 1 if failed else 0
 
