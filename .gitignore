@@ -8,6 +8,7 @@ kaggle.json
 
 # ---- Generated storage identities: contain secrets (ADR-024) ----
 infrastructure/storage/*/generated/
+infrastructure/hive/generated/
 
 # ---- Raw public datasets: never committed (§13, §4.6.3) ----
 data/external/
