@@ -50,7 +50,9 @@ RUN set -eux; \
 # environment runs both the driver and the Python workers (PYSPARK_PYTHON).
 #
 # The jobs read the data contracts and rule files (pyyaml) and write platform_meta (psycopg),
-# so those come along, pinned to the versions in uv.lock.
+# so those come along, pinned to the versions in uv.lock. pandas and pyarrow run the
+# single-node side of the Pandas-vs-Spark benchmark (benchmarks/, spec §7.5) in this same
+# image, so both engines share one Python and one container runtime; pyarrow matches uv.lock.
 COPY --from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 \
     /uv /usr/local/bin/uv
 ENV UV_PYTHON_INSTALL_DIR=/opt/python \
@@ -59,7 +61,8 @@ RUN set -eux; \
     uv python install 3.12; \
     uv venv --python 3.12 /opt/edl-venv; \
     uv pip install --python /opt/edl-venv/bin/python \
-        "psycopg[binary]==3.3.10" "pyyaml==6.0.4" "python-dotenv==1.2.4"; \
+        "psycopg[binary]==3.3.10" "pyyaml==6.0.4" "python-dotenv==1.2.4" \
+        "pandas==3.1.2" "pyarrow==26.0.1"; \
     /opt/edl-venv/bin/python -c "import sys; assert sys.version_info[:2] == (3, 12), sys.version"
 ENV PYSPARK_PYTHON=/opt/edl-venv/bin/python \
     PYSPARK_DRIVER_PYTHON=/opt/edl-venv/bin/python
