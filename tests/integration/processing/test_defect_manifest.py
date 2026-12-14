@@ -51,9 +51,10 @@ NO_RULE = {
     "email_case_or_whitespace": "normalized in Silver, so no rule rejects it",
     "email_missing": "valid but flagged; the email is optional",
 }
-# How many failures above the injected count a rule may have: values the generator produced
-# without injecting anything can trip the same rule (a real 17-year-old, a born-today record).
-NATURAL_MARGIN = 0.05
+# How many failures above the injected count an error rule may have: none (§18 M2, ± 0). The
+# generator keeps its clean values inside every rule, so an extra failure is a bug in the
+# generator or in the rule, not noise.
+NATURAL_MARGIN = 0.0
 # A quarantined parent orphans its children, so the orphan count is a lower bound only.
 LOWER_BOUND_ONLY = frozenset({"POL-004", "PAY-004"})
 
