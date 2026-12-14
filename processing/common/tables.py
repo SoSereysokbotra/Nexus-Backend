@@ -131,9 +131,20 @@ def latest_versions(df: DataFrame, key: Sequence[str], *, version_column: str = 
 
     Bronze keeps every version the source ever sent, including the overlap a window re-reads,
     so Silver deduplicates on the identity of §5.3 before it merges.
+
+    A window that re-reads a record it already landed lands two identical copies of the same
+    version that differ only in which batch delivered them. The tie-break is explicit (earliest
+    ingestion, then batch id) so the copy that represents the record does not depend on the
+    order the files happen to be read in (§10.1) — and it is the copy the platform saw first,
+    which is what ``_first_seen_at`` means.
     """
     from pyspark.sql import Window
     from pyspark.sql import functions as F
 
-    window = Window.partitionBy(*key).orderBy(F.col(version_column).desc(), F.col("_record_id").desc())
+    window = Window.partitionBy(*key).orderBy(
+        F.col(version_column).desc(),
+        F.col("_record_id").desc(),
+        F.col("_ingested_at").asc(),
+        F.col("_batch_id").asc(),
+    )
     return df.withColumn("__rank", F.row_number().over(window)).filter(F.col("__rank") == 1).drop("__rank")
