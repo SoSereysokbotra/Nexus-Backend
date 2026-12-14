@@ -17,7 +17,7 @@ Milestone **M1, Foundation** (spec §18):
 | Source systems | Four Spring Boot services (Java 21), each owning its database: customers (PostgreSQL), policies (PostgreSQL), payments (PostgreSQL), claims (MongoDB) |
 | Data generator | Seeds a realistic history through a "legacy import" path, then drives live traffic through the service APIs; injects known defects with a ground-truth manifest |
 | Object storage | SeaweedFS over the S3 API only, one bucket per layer, per-component keys generated from one access matrix |
-| Ingestion | Incremental batch extractors for all four sources → Bronze Parquet with lineage metadata, staging and atomic commit, watermarks in `platform_meta` |
+| Ingestion | Incremental batch extractors for all four sources → Bronze Parquet with lineage metadata, staging and atomic commit, watermarks in `platform_meta`. Claims come through the Claims extraction API (`GET /v1/claims`, keyset paging); `CLAIMS_SOURCE=mongo` uses the M1 path |
 | File ingestion (M2) | A vendor's files land in `landing/external/`, are validated against their contract and land in Bronze once per checksum; a bad file goes to `_rejected/` with a reason |
 | Data contracts | `contracts/<source>/<entity>.yaml`, plus each service's committed OpenAPI spec |
 | Public data | Two calibration datasets with their licence, origin and checksum recorded ([data-sources.md](docs/data-sources.md)); `generator calibrate` fits a committed profile (HEALTH premium by age band) |

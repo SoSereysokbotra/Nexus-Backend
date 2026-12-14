@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.12, for review |
+| **Status** | Draft v0.13, for review |
 | **Date** | 2026-12-13 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
@@ -15,6 +15,7 @@
 | **Changes in v0.9** | **Recorded from the M1 extractor build.** Batch extraction as built (§5.1): exact `batch_id` input format, window end taken from the source's clock, first window from 1970-01-01, the watermark only advances over a contiguous window (a replay never moves it), `_ingested_at` and `ingest_date` fixed by a batch's first attempt, the `batch_runs` manifest as the authority on what a batch contains, retries within the same batch. Batch `_source_version` is an integer (§5.3). Bronze column types and nullability (§6.3). Contract file format and integer contract versions (§11.1). `platform_meta` tables and roles (§5.1); it runs in the `lake` profile (§15.2). |
 | **Changes in v0.10** | **Recorded from the M1 CI build.** CI as built (§14): three jobs, the ingestion coverage gate in the integration job (unit tests alone cannot cover the I/O modules), and the repository checks as scripts. Committed OpenAPI specs live at `contracts/<source>/<service>-v1.yaml` (§4.7, §15.4.3). ruff and lenient mypy settings (§14). |
 | **Changes in v0.11** | **Recorded from the M1 public-data build, which answers Q11.** Two calibration datasets, both with a reuse licence and a stated origin, and what each one fits (§4.6.3). `calibrate` as built, with its two fit kinds, its manifest-driven provenance and its rule for an age band the data does not cover (§4.6.2–§4.6.3). `docs/data-sources.md` records licences, checksums and the realism result per profile. |
+| **Changes in v0.13** | **Claims now come through the API.** The extraction API is built (§4.5): keyset paging on `(updated_at, claim_id)`, an opaque cursor, `asOf`, the `extractor` key and a 10 requests/s limiter. §5.1 records the Python extractor's side: page size, window end from `updatedAt`, 429 and 5xx behaviour, resumable paging through `batch_runs.cursor`, and byte-identical `_raw_document` with the direct read. |
 | **Changes in v0.12** | **Recorded from the M2 external-ingestion build.** `kind: file` as a third contract kind, with no watermark and a logical primary key (§5.5, §11.1). The file job's rules: CSV only, exact header, identity by content checksum, whole-file validation with stable rejection codes, a `.reason.json` sidecar, and no watermark movement (§5.5). `_source_file` and `_file_checksum` as the two extra Bronze columns of a file source. |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
@@ -634,6 +635,14 @@ Every error body is RFC 9457 problem+json.
 - **`5xx` responses and timeouts:** exponential backoff, up to 5 attempts per page.
 - **Resumable paging:** after each page is written to staging, the last cursor is stored in `batch_runs`. A retried task resumes from that cursor instead of page 1. The output is unchanged, because the same window always yields the same pages.
 - Each item is stored in `_raw_document` exactly as the API returned it.
+
+**As built in M2.** `ingestion.sources.ClaimsApiSource`, chosen by `sources.for_contract` for the claims contract; `CLAIMS_SOURCE=mongo` restores the M1 path for comparisons and the NiFi POC. Decisions taken:
+- **Page size** is `min(chunk_size, 500)`, so a small chunk size still gives more files and a page never exceeds the API's page limit. Pages are followed until `nextCursor` is null.
+- **The window end stops the read.** Items are ordered by `updated_at`, so the first one at or after `window_end` ends the batch and belongs to the next window; no item is in two batches.
+- **The source's clock is the API's.** `now()` is the `asOf` of a one-item page, so the window end still comes from the source (§5.1), not the host.
+- **`429` is not a failure.** It waits for `Retry-After` and asks again; `5xx` and transport errors back off up to five attempts per page, then fail the batch, and the extractor's retry policy re-runs it. The client also paces itself just under 10 requests/s, so a healthy service is rarely throttled.
+- **Resumable paging.** A page's cursor is written to `batch_runs.cursor` only after that page is staged. A retried attempt adopts the staged files (their rows and bytes are counted from the files), continues after the cursor, and stages the next pages as `part-00002`, …: no page is read twice and `row_count` still covers the whole batch. A re-run of a *finished* batch starts from the beginning, because its staged files are gone.
+- **Identical Bronze.** Each item is decoded from the API's relaxed Extended JSON and re-encoded with the MongoDB reader's options, so `_raw_document` is byte-identical to the direct read. Measured on the M1 dataset: 1,924 claims read through the API and directly from MongoDB gave the same four files, 1,924 rows and the same checksum.
 
 ### 5.2 CDC ingestion (Debezium → Kafka → Spark)
 
