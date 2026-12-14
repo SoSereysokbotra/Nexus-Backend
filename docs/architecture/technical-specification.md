@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.15, for review |
+| **Status** | Draft v0.16, for review |
 | **Date** | 2026-12-14 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
@@ -19,6 +19,7 @@
 | **Changes in v0.12** | **Recorded from the M2 external-ingestion build.** `kind: file` as a third contract kind, with no watermark and a logical primary key (§5.5, §11.1). The file job's rules: CSV only, exact header, identity by content checksum, whole-file validation with stable rejection codes, a `.reason.json` sidecar, and no watermark movement (§5.5). `_source_file` and `_file_checksum` as the two extra Bronze columns of a file source. |
 | **Changes in v0.14** | **Recorded from the M2 catalog and Silver build.** The Iceberg catalog is **Hive Metastore 3.1.3**, not 4.x: Iceberg's Hive client calls `get_table`, which Hive 4 removed (§15.4.2). The metastore holds an S3A key pair of its own (the maintenance component's), because it creates namespace directories itself. The Spark image as built: `spark-hadoop-cloud` for the S3A committer, Python 3.12 for driver and workers, the directory committer staging on local disk (§15.4.2). Silver as built (§7.2, §7.3): `silver.country_region`, runs and loaded batches tracked in `silver_runs` and `silver_batches`, one run id per attempt, rule counts taken before anything is written. Counted DQ checks take a `where` scope and never count a null key as a duplicate (§8.1). Measured catalog memory (§15.2). |
 | **Changes in v0.15** | **`gold.monthly_revenue_v2`: refunds are taken off once.** Silver holds a payment's current status, so a refunded payment is no longer `COMPLETED`; v1 read Q2 literally, left it out of gross and then subtracted it again. Q2 is restated for a current-state table and answered by v2; v1 stays published, unchanged, as §7.4 requires (§2.1, §7.4, §7.6). |
+| **Changes in v0.16** | **M2 acceptance checked against the running stack** (§18 M2): six criteria met, two open, each with its evidence. The generator now injects age defects that CUS-003 catches exactly (§4.6.6). |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -1625,14 +1626,14 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - Claims extraction API in `claims-service` (keyset paging, rate limit, OpenAPI contract); switch the Python claims extractor from MongoDB to the API (resumable cursor, `429` handling).
 
 **Acceptance criteria**
-- [ ] DQ results match the generator's defect manifest (± 0 for deterministic defects).
-- [ ] Every quarantined record has ≥ 1 rule ID and reason.
-- [ ] Silver `MERGE` is idempotent (checksum test) and order-independent (shuffle-input test).
-- [ ] Full rebuild from Bronze equals the incremental result.
-- [ ] Dropping the same external file twice ingests it once; a malformed file lands in `_rejected/` with a reason and nothing reaches Bronze.
-- [ ] Claims extracted through the API match a direct MongoDB count and checksum for the same window.
-- [ ] With the rate limit forced low, extraction still completes correctly (retries visible in metrics); killing the extractor mid-run and retrying resumes from the stored cursor without duplicates.
-- [ ] Data dictionary written for Silver tables and `gold.monthly_revenue`.
+- [ ] DQ results match the generator's defect manifest (± 0 for deterministic defects). *Open:* CUS-002 (81), POL-002 (73) and CLM-002 (7) match exactly, but CUS-003 flags 53 for 52 injected on the current seed: the generator measured ages differently from the rule. The generator is fixed and a unit test replays the seed to exactly 52; the lake needs a fresh seed to confirm it live.
+- [x] Every quarantined record has ≥ 1 rule ID and reason. *All 211 quarantined rows (customers 131, policies 73, claims 7), one reason per rule id.*
+- [x] Silver `MERGE` is idempotent (checksum test) and order-independent (shuffle-input test). *`tests/integration/processing/test_lake_checks.py` on `payments` and `claims`: a second rebuild, the reverse batch order and a shuffled input give the same checksum.*
+- [x] Full rebuild from Bronze equals the incremental result. *Same test, same two tables.*
+- [x] Dropping the same external file twice ingests it once; a malformed file lands in `_rejected/` with a reason and nothing reaches Bronze. *`tests/unit/ingestion/test_external.py`.*
+- [x] Claims extracted through the API match a direct MongoDB count and checksum for the same window. *Measured once, not automated: 1,924 claims, same files and checksum (§5.1).*
+- [ ] With the rate limit forced low, extraction still completes correctly (retries visible in metrics); killing the extractor mid-run and retrying resumes from the stored cursor without duplicates. *Open:* the `429` wait and the cursor resume are unit-tested (`tests/unit/ingestion/test_sources_api.py`), but there is no live run against a throttled service yet, and the retry metrics arrive with §12.
+- [x] Data dictionary written for Silver tables and `gold.monthly_revenue`. *`docs/data-dictionary/`, with `gold.monthly_revenue_v2`.*
 
 ### M3 — Distributed Processing
 **Tasks**
