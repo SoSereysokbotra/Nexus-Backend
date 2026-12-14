@@ -53,6 +53,41 @@ def country_region(df: DataFrame) -> DataFrame:
     )
 
 
+def policies(df: DataFrame) -> DataFrame:
+    return df.select(
+        F.col("policy_id").cast("bigint").alias("policy_id"),
+        F.trim("policy_number").alias("policy_number"),
+        F.col("customer_id").cast("bigint").alias("customer_id"),
+        F.upper(F.trim("policy_type")).alias("policy_type"),
+        F.col("premium_amount").cast("decimal(12,2)").alias("premium_amount"),
+        F.upper(F.trim("billing_frequency")).alias("billing_frequency"),
+        F.col("start_date").cast("date").alias("start_date"),
+        F.col("end_date").cast("date").alias("end_date"),
+        F.upper(F.trim("status")).alias("status"),
+        F.col("created_at").cast("timestamp").alias("created_at"),
+        F.col("updated_at").cast("timestamp").alias("updated_at"),
+        F.col("deleted_at").cast("timestamp").alias("deleted_at"),
+        *BRONZE_METADATA,
+    )
+
+
+def payments(df: DataFrame) -> DataFrame:
+    return df.select(
+        F.col("payment_id").cast("bigint").alias("payment_id"),
+        F.col("policy_id").cast("bigint").alias("policy_id"),
+        F.col("customer_id").cast("bigint").alias("customer_id"),
+        F.col("amount").cast("decimal(12,2)").alias("amount"),
+        F.upper(F.trim("currency")).alias("currency"),
+        F.col("due_date").cast("date").alias("due_date"),
+        F.col("payment_date").cast("timestamp").alias("payment_date"),
+        F.upper(F.trim("method")).alias("method"),
+        F.upper(F.trim("status")).alias("status"),
+        F.col("created_at").cast("timestamp").alias("created_at"),
+        F.col("updated_at").cast("timestamp").alias("updated_at"),
+        *BRONZE_METADATA,
+    )
+
+
 # The Bronze metadata a Silver row keeps for lineage: which record, batch and version it is.
 # Names, not `F.col(...)`: a Column needs a running SparkContext, and this module is imported
 # before the job starts its session.
@@ -113,4 +148,29 @@ SPECS: dict[str, EntitySpec] = {
         standardize=country_region,
         notes="Reference data: the latest valid delivery wins (§5.5).",
     ),
+    "policies": EntitySpec(
+        contract="policy.policies",
+        table_name="policies",
+        standardize=policies,
+        deleted_at="deleted_at",
+        notes="Small dimension, one row per policy (§6.4); no partition.",
+    ),
+    "payments": EntitySpec(
+        contract="payment.payments",
+        table_name="payments",
+        standardize=payments,
+        partition="months(due_date)",
+        notes="The highest-volume table; partitioned by billing month (§6.4).",
+    ),
 }
+
+# The order `--tables all` builds in: a cross-system orphan rule (§8.3) reads another Silver
+# table, so that table has to be built first — customers before policies (POL-004), policies
+# before payments (PAY-004). claims refers to no Silver table, so it has no constraint.
+BUILD_ORDER: tuple[str, ...] = (
+    "customers",
+    "country_region",
+    "policies",
+    "payments",
+    "claims",
+)

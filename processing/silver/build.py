@@ -19,13 +19,21 @@ from pyspark.sql import SparkSession
 
 from ingestion.metadata.store import MetadataStore
 from processing.silver import loader
-from processing.silver.specs import SPECS
+from processing.silver.specs import BUILD_ORDER, SPECS
+
+
+def build_order() -> list[str]:
+    """Every table, upstream first (§9.2); a table with no place in the order is a bug, not a skip."""
+    unknown = sorted(set(SPECS) - set(BUILD_ORDER))
+    if unknown:
+        raise SystemExit(f"error: table(s) {unknown} have no place in BUILD_ORDER ({', '.join(BUILD_ORDER)})")
+    return list(BUILD_ORDER)
 
 
 def parse_tables(names: list[str]) -> list[str]:
     """`all`, or the named Silver tables; an unknown name is a message, not a traceback."""
     if names == ["all"]:
-        return sorted(SPECS)
+        return build_order()
     unknown = [name for name in names if name not in SPECS]
     if unknown:
         raise SystemExit(f"error: unknown table(s) {unknown}; known: {', '.join(sorted(SPECS))}")
@@ -38,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Build Silver tables from Bronze batches (spec §7).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--tables", required=True, help=f"comma-separated, or 'all' ({', '.join(sorted(SPECS))})")
+    parser.add_argument("--tables", required=True, help=f"comma-separated, or 'all' ({', '.join(BUILD_ORDER)})")
     parser.add_argument("--full", action="store_true", help="read every Bronze batch, not only pending ones")
     args = parser.parse_args(argv)
 
