@@ -75,6 +75,16 @@ class SilverRun:
     rows_quarantined: int | None
 
 
+@dataclass(frozen=True)
+class DQResult:
+    """One rule's row counts from one Silver run (§8.6)."""
+
+    rule_id: str
+    severity: str
+    passed: int
+    failed: int
+
+
 _BATCH_COLUMNS = "batch_id, status, attempt, row_count, files, finished_at, ingested_at, bytes"
 
 
@@ -329,6 +339,19 @@ class MetadataStore:
         return SilverRun(*row) if row else None
 
     # ------------------------------------------------------------ DQ results
+
+    def dq_results(self, run_id: str) -> dict[str, DQResult]:
+        """Every rule's counts for one run, keyed by rule id (§8.6)."""
+        rows = self._conn.execute(
+            """
+            SELECT rule_id, severity, passed_count, failed_count
+              FROM dq_results
+             WHERE run_id = %s
+             ORDER BY rule_id
+            """,
+            (run_id,),
+        ).fetchall()
+        return {row[0]: DQResult(*row) for row in rows}
 
     def record_dq(
         self,
