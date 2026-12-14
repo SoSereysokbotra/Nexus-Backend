@@ -13,3 +13,4 @@ include:
   - infrastructure/compose/apps.yml
   - infrastructure/compose/catalog.yml
   - infrastructure/compose/spark.yml
+  - infrastructure/compose/query.yml
