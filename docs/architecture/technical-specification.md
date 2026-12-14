@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.17, for review |
+| **Status** | Draft v0.18, for review |
 | **Date** | 2026-12-14 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
@@ -21,6 +21,7 @@
 | **Changes in v0.15** | **`gold.monthly_revenue_v2`: refunds are taken off once.** Silver holds a payment's current status, so a refunded payment is no longer `COMPLETED`; v1 read Q2 literally, left it out of gross and then subtracted it again. Q2 is restated for a current-state table and answered by v2; v1 stays published, unchanged, as §7.4 requires (§2.1, §7.4, §7.6). |
 | **Changes in v0.16** | **M2 acceptance checked against the running stack** (§18 M2): seven criteria met, one open, each with its evidence, on a lake rebuilt from a fresh seed. The generator now injects age defects that CUS-003 catches exactly (§4.6.6). |
 | **Changes in v0.17** | **Decisions for M3.** ADR-010 **Accepted**: Trino is the first SQL engine and the Hive Metastore the shared Iceberg catalog. Q7 decided: the benchmark runs at 1M and 10M payments on the laptop, 50M on a cloud VM in M7. New §7.4.1 defines every Gold column the M3 datasets publish. The M3 reconciliation compares Gold with the sources minus the records DQ excluded (§18). |
+| **Changes in v0.18** | **M3 as built.** The Spark cluster runs as a standalone master and one worker, the driver in the job's client container; plain Parquet writes use the S3A **magic committer**, because the directory committer kept its record on one machine's disk (§15.4.2). Gold lookups use every Silver row, deleted or not; only counted entities leave deleted records out (§7.4.1). Measured memory of the cluster and Trino, and the Docker VM of the reference laptop (§15.2). M3 acceptance checked: reconciliation, benchmark and optimization, each with its evidence (§18). |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -907,7 +908,7 @@ The table above names the columns; this section says what each one means. These 
 
 **Common rules**
 - Every dataset is computed **as of a date**, `as_of_date`: a job parameter, by default the current UTC date, so a build and its reconciliation use the same day.
-- Inputs are Silver rows with `NOT _is_deleted`. Quarantined records are not in Silver, so they are in no Gold number.
+- A record the source deleted (`_is_deleted`) is not counted as a customer, policy, payment or claim. Lookups (a payment's or claim's policy type, a country's region) use every Silver row, deleted or not, because the payment or claim happened either way. Quarantined records are not in Silver, so they are in no Gold number.
 - A row whose logical reference is missing from Silver (an orphan, §8.3) is left out of every metric that needs that reference, and the job counts it in its summary.
 - Months are UTC months, stored as their first day. Money is `decimal(18,2)`, ratios are `decimal(10,4)` and day counts are `decimal(10,2)`.
 
@@ -1324,9 +1325,9 @@ Not everything runs at once. Services are grouped into compose profiles.
 | `sources` | 3 × Postgres, MongoDB | ~1.0 GB (databases measured idle in M1: ≈ 310 MiB). The generator runs on the host (`uv run python -m generator`), not in compose. |
 | `apps` | `customer-service`, `policy-service`, `payment-service`, `claims-service` (≤ 350 MB each) | ~1.4 GB (measured in M1 after a smoke test: ≈ 1.05 GiB, 210–292 MiB each) |
 | `lake` | Object storage, `platform_meta` Postgres | ~0.5 GB (measured in M1 after the first full extraction, ≈ 13 MB of Bronze: SeaweedFS ≈ 292 MiB, `platform_meta` ≈ 41 MiB) |
-| `spark` | Spark master + 1 worker (2 cores, 2–3 GB) | ~3.0 GB |
+| `spark` | Spark master + 1 worker (2 cores, 2–3 GB) | ~3.0 GB (measured in M3: master ≈ 250 MiB and worker ≈ 265 MiB idle; at the 10M-payment benchmark the worker peaked at 2.3 GiB of its 2.5 GiB limit and the driver container at 0.7 GiB) |
 | `catalog` | Hive Metastore (+ its Postgres DB) | ~0.8 GB (measured in M2 after a Silver build: metastore ≈ 150–215 MiB of a 1 GiB limit, its Postgres ≈ 55–100 MiB of 256 MiB) |
-| `query` | Trino (single node), `data-api-service` | ~1.9–2.4 GB |
+| `query` | Trino (single node), `data-api-service` | ~1.9–2.4 GB (measured in M3: Trino ≈ 960 MiB of its 1.5 GiB limit after queries) |
 | `streaming` | Kafka (KRaft, 1 broker), Kafka Connect + Debezium | ~2.0 GB |
 | `orchestration` | Airflow (LocalExecutor) + metadata DB | ~2.0 GB |
 | `monitoring` | Prometheus, Grafana, Alertmanager, exporters | ~0.7 GB |
@@ -1336,6 +1337,7 @@ Typical working sets:
 - M4 demo: `sources` + `apps` + `lake` + `spark` + `catalog` + `streaming` ≈ 8.7 GB
 - Large benchmarks: stop `apps` (the legacy-import seed doesn't need the services), which frees ~1.4 GB for Spark.
 - Full stack: ≈ 13.6 GB. This **does not fit** under an 11 GB WSL limit. Run `query`/`orchestration` or `monitoring` as needed, or use a cloud VM for full demos and large benchmarks.
+- As measured in M3, the reference laptop's Docker VM has **4 CPUs and 6 GiB** (`docker info`), not the 11 GB above. M3's benchmark ran with only `lake`, `catalog` and `spark` up.
 
 ### 15.3 Repository structure
 
@@ -1500,7 +1502,7 @@ spark.sql.defaultCatalog                        lake
 - Python 3.12, the project's version, for the driver and the Python workers. The base image ships 3.10, and the jobs import the project's own modules.
 - All versions pinned and compatibility-checked together (`infrastructure/VERSIONS.md`).
 
-As built, the entrypoint also sets the S3A **directory committer** (`spark.sql.sources.commitProtocolClass` = `PathOutputCommitProtocol`). It stages uploads in the container's `/tmp`, because the repository is mounted read-only. In M2 the jobs run in this one container with `local[2]`; M3 splits it into a master and a worker.
+As built (M3), the jobs run on a **standalone cluster**: a master, one worker (2 cores, 2 GiB for executors) and the driver in the job's client container, in client mode (`SPARK_MASTER=spark://spark-master:7077`; `local[2]` still runs a job alone). The driver advertises its address on the compose network so the executors can reach it. Plain Parquet writes use the S3A **magic committer** (`spark.sql.sources.commitProtocolClass` = `PathOutputCommitProtocol`, `fs.s3a.committer.name=magic`): tasks upload straight to the bucket as uncompleted multipart uploads, record them in the bucket, and the job commit completes them. M2's directory committer kept that record on the local disk of the container that ran the task, which only worked while driver and executors shared one container; on the cluster it committed no files. The magic committer needs a consistent store, which the S3-compatible backend is (§15.4.1).
 
 **Hive Metastore** (`infrastructure/docker/hive-metastore/`, `catalog` profile):
 - **Version 3.1.3, not 4.x.** Spark's and Iceberg's Hive client calls the Thrift method `get_table`, which Hive 4 removed (HIVE-26537). Against a 4.x metastore every table operation fails with `Invalid method name: 'get_table'`.
@@ -1509,7 +1511,7 @@ As built, the entrypoint also sets the S3A **directory committer** (`spark.sql.s
 - The site file holds that key pair and the database password, so `scripts/init_metastore_config.py` generates it from `.env` into the git-ignored `infrastructure/hive/generated/`.
 - Namespace locations are bucket roots **with** the trailing slash (`s3a://silver/`). The metastore turns a bare `s3a://silver` into an empty Hadoop path and refuses it.
 
-**Trino** (`serving/trino/catalog/lake.properties`):
+**Trino** (`infrastructure/trino/catalog/lake.properties`, `query` profile):
 - Iceberg connector against the same Hive Metastore.
 - Native S3 file system with the same endpoint, path-style access and region.
 - Read-only credentials.
@@ -1707,10 +1709,10 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - Spark cluster (master + worker) with the Iceberg runtime; all Gold datasets; Trino over the catalog; explain-plan analysis; Pandas-vs-Spark benchmark.
 
 **Acceptance criteria**
-- [ ] All five Gold datasets build on the Spark cluster and are queryable from Trino.
-- [ ] Gold reconciles with direct source queries (Q1–Q5 answers match to the cent and to the row). The oracle queries run on the source databases and leave out exactly the records DQ excluded (quarantined, or orphaned for a metric that needs the reference), and the report counts them.
-- [ ] Benchmark report at 1M and 10M payments (hardware, configuration, wall time, peak memory), including where Pandas wins.
-- [ ] At least one documented optimization with before/after metrics (e.g. broadcast join, AQE, partition pruning).
+- [x] All five Gold datasets build on the Spark cluster and are queryable from Trino. *`processing/gold/build.py --dataset all` on the standalone cluster (2026-12-14): customer_360 9,870 rows, monthly_revenue_v2 185, claims_analytics 304, policy_performance 185, payment_delinquency 937; Trino reads them, and refuses writes (`iceberg.security=read_only`).*
+- [x] Gold reconciles with direct source queries (Q1–Q5 answers match to the cent and to the row). The oracle queries run on the source databases and leave out exactly the records DQ excluded (quarantined, or orphaned for a metric that needs the reference), and the report counts them. *`tests/integration/gold/test_reconciliation.py`: every row and column of the five datasets matches a Python `Decimal` recomputation from PostgreSQL and MongoDB; every source row is in Silver or quarantine; the counted exclusions (130 customers, 73 policies, 7 claims quarantined; 515 payments without a policy; 2,836 payments and 48 claims without a customer; 4 claims without a policy) equal the Gold job's.*
+- [x] Benchmark report at 1M and 10M payments (hardware, configuration, wall time, peak memory), including where Pandas wins. *`docs/performance/README.md`, scripts in `benchmarks/`: on the same 2-CPU, 4 GiB budget Pandas wins at both scales (1M: 4.6 s vs 38.2 s; 10M: 14.8 s vs 65.4 s), and its memory grows with the data (0.37 → 2.0 GiB) while Spark's is capped.*
+- [x] At least one documented optimization with before/after metrics (e.g. broadcast join, AQE, partition pruning). *Broadcasting the policy lookup at 10M payments replaces a sort-merge join that shuffled 522 MiB: revenue step 26.3 → 16.0 s (−39%), peak memory 2.98 → 2.39 GiB. Explain plans of every Gold job in `docs/performance/plans/`.*
 
 ### M4 — Streaming and CDC
 **Tasks**
