@@ -349,3 +349,14 @@ def test_cli_rejects_bad_arguments(argv, message, capsys):
     with pytest.raises(SystemExit):
         extract.main(argv)
     assert message in capsys.readouterr().err
+
+
+def test_all_extracts_every_database_contract_and_no_file_contract():
+    """A file contract has no database source; --all used to stop at it (§5.5)."""
+    chosen = {contract.name for contract in extract.selected(None)}
+    assert chosen == {"crm.customers", "policy.policies", "payment.payments", "claims.claims"}
+
+
+def test_naming_a_file_contract_points_to_the_file_job(capsys):
+    assert extract.main(["external.country_region"]) == 1
+    assert "python -m ingestion.external external.country_region" in capsys.readouterr().err

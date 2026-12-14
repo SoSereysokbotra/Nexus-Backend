@@ -242,6 +242,23 @@ def _parse_instant(text: str) -> datetime:
     return value.astimezone(UTC)
 
 
+def selected(names: list[str] | None) -> list[contracts.Contract]:
+    """The contracts to extract: the named ones, or (``None``) every database contract.
+
+    A file contract (§5.5) is delivered to the landing zone, not extracted, so ``--all`` leaves
+    it to ``python -m ingestion.external``, and naming one here is an error.
+    """
+    if names is None:
+        return [contract for contract in map(contracts.load, contracts.available()) if contract.kind != "file"]
+    loaded = [contracts.load(name) for name in names]
+    for contract in loaded:
+        if contract.kind == "file":
+            raise contracts.ContractError(
+                f"{contract.name} is a file contract; load it with: python -m ingestion.external {contract.name}"
+            )
+    return loaded
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="ingestion.extract", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -268,8 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stderr)
     sources.load_env()
     try:
-        names = contracts.available() if args.all else args.contracts
-        loaded = [contracts.load(name) for name in names]
+        loaded = selected(None if args.all else args.contracts)
         objects = S3ObjectStore.bronze_from_env()
         metadata = MetadataStore()
     except (contracts.ContractError, sources.ConfigError, psycopg.Error, RuntimeError) as err:
@@ -282,8 +298,10 @@ def main(argv: list[str] | None = None) -> int:
             metadata, objects, chunk_size=args.chunk_size, overlap=timedelta(minutes=args.overlap_minutes)
         )
         for contract in loaded:
-            source = sources.for_contract(contract)
+            # A source that cannot be set up fails its own contract, not the ones after it.
+            source = None
             try:
+                source = sources.for_contract(contract)
                 result = extractor.run(contract, source, window=replay, pipeline_run_id=args.pipeline_run_id)
             except Exception as err:
                 log.exception("%s: extraction failed", contract.name)
