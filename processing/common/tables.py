@@ -8,6 +8,11 @@ change moves through Bronze and Silver together:
 * the MERGE is guarded by ``_source_version``, which is what makes a load idempotent and safe
   in any order (§7.1): an older version of a record can never overwrite a newer one.
 
+A Silver table has every contract column, not only the ones Bronze promotes: a document
+source keeps its document in ``_raw_document`` and Silver is where it is flattened into the
+contract's columns (§7.1). ``extra_columns`` are the derived columns a contract does not
+have, such as a claim's ``closed_at``.
+
 ``_first_seen_at`` is set on insert only. A record that changes keeps the time it first
 arrived, so "new customers this week" survives an update.
 """
@@ -53,10 +58,23 @@ def spark_type(column: Column) -> str:
         raise ValueError(f"no Spark type for contract type {column.type!r}") from None
 
 
-def create_table_sql(table: str, contract: Contract, *, location: str, partition: str | None = None) -> str:
+def create_table_sql(
+    table: str,
+    contract: Contract,
+    *,
+    location: str,
+    partition: str | None = None,
+    extra_columns: Sequence[tuple[str, str]] = (),
+) -> str:
     """``CREATE TABLE IF NOT EXISTS`` for a Silver table (§6.4 partitioning, §7.1 columns)."""
-    fields = [f"  {column.name:<20} {spark_type(column)}" for column in contract.bronze_columns]
-    fields += [f"  {name:<20} {kind}" for name, kind in SILVER_COLUMNS]
+    return create_columns_sql(table, silver_columns(contract, extra_columns), location=location, partition=partition)
+
+
+def create_columns_sql(
+    table: str, columns: Sequence[tuple[str, str]], *, location: str, partition: str | None = None
+) -> str:
+    """The same ``CREATE TABLE`` for a table whose columns are not a contract's (a derived one)."""
+    fields = [f"  {name:<20} {kind}" for name, kind in columns]
     clause = ""
     if partition:
         clause = f"\nPARTITIONED BY ({partition})"
@@ -70,9 +88,15 @@ def create_table_sql(table: str, contract: Contract, *, location: str, partition
     )
 
 
-def table_columns(contract: Contract) -> list[str]:
-    """The exact column order of a Silver table: contract columns, then the §7.1 columns."""
-    return [column.name for column in contract.bronze_columns] + [name for name, _ in SILVER_COLUMNS]
+def silver_columns(contract: Contract, extra_columns: Sequence[tuple[str, str]] = ()) -> tuple[tuple[str, str], ...]:
+    """(name, Spark type) of a Silver table: contract columns, derived ones, then the §7.1 columns."""
+    contract_columns = tuple((column.name, spark_type(column)) for column in contract.columns)
+    return (*contract_columns, *extra_columns, *SILVER_COLUMNS)
+
+
+def table_columns(contract: Contract, extra_columns: Sequence[tuple[str, str]] = ()) -> list[str]:
+    """The exact column order of a Silver table: contract columns, derived ones, then §7.1."""
+    return [name for name, _ in silver_columns(contract, extra_columns)]
 
 
 def merge_sql(table: str, view: str, *, key: Sequence[str], columns: Sequence[str]) -> str:

@@ -10,11 +10,29 @@ def customers():
     return contracts.load("crm.customers")
 
 
+def claims():
+    return contracts.load("claims.claims")
+
+
 def test_the_table_has_the_contract_columns_then_the_silver_columns():
     contract = customers()
     columns = tables.table_columns(contract)
-    assert columns[: len(contract.bronze_columns)] == [column.name for column in contract.bronze_columns]
+    assert columns[: len(contract.columns)] == [column.name for column in contract.columns]
     assert columns[-5:] == ["_source_version", "_first_seen_at", "_last_updated_at", "_last_batch_id", "_is_deleted"]
+
+
+def test_a_document_source_gets_every_contract_column_not_only_the_promoted_keys():
+    contract = claims()
+    assert len(contract.bronze_columns) == 3  # Bronze keeps the rest inside _raw_document
+    columns = tables.table_columns(contract)
+    assert columns[: len(contract.columns)] == list(contract.column_names)
+    assert {"status_history", "adjuster", "documents"} <= set(columns)
+
+
+def test_derived_columns_sit_between_the_contract_columns_and_the_silver_columns():
+    columns = tables.table_columns(claims(), [("closed_at", "timestamp")])
+    assert columns.index("closed_at") == len(claims().columns)
+    assert columns[-5] == "_source_version"
 
 
 def test_create_table_keeps_the_contract_types_and_the_location():
@@ -27,6 +45,32 @@ def test_create_table_keeps_the_contract_types_and_the_location():
     assert "PARTITIONED BY (months(updated_at))" in sql
     assert "LOCATION 's3a://silver/customers'" in sql
     assert "'format-version' = '2'" in sql
+
+
+def test_create_table_also_takes_a_derived_column():
+    sql = tables.create_table_sql(
+        "lake.silver.claims",
+        claims(),
+        location="s3a://silver/claims",
+        partition="months(filed_at)",
+        extra_columns=[("closed_at", "timestamp")],
+    )
+    assert "claim_amount         decimal(12,2)" in sql
+    assert "status_history       string" in sql
+    assert "closed_at            timestamp" in sql
+    assert sql.index("closed_at") < sql.index("_source_version")
+    assert "PARTITIONED BY (months(filed_at))" in sql
+
+
+def test_a_derived_table_is_created_from_its_own_columns():
+    sql = tables.create_columns_sql(
+        "lake.silver.claim_status_events",
+        [("claim_id", "string"), ("sequence", "int")],
+        location="s3a://silver/claim_status_events",
+    )
+    assert sql.startswith("CREATE TABLE IF NOT EXISTS lake.silver.claim_status_events (")
+    assert "claim_id             string" in sql
+    assert "_source_version" not in sql  # the caller lists every column
 
 
 def test_the_merge_only_lets_a_newer_version_replace_a_row():
