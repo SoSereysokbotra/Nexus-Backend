@@ -63,6 +63,18 @@ class BatchRun:
     bytes: int | None = None
 
 
+@dataclass(frozen=True)
+class SilverRun:
+    """One COMMITTED Silver run: what the DQ gate judges an input by (§8.5)."""
+
+    run_id: str
+    entity: str
+    started_at: datetime
+    finished_at: datetime | None
+    rows_upserted: int | None
+    rows_quarantined: int | None
+
+
 _BATCH_COLUMNS = "batch_id, status, attempt, row_count, files, finished_at, ingested_at, bytes"
 
 
@@ -301,6 +313,20 @@ class MetadataStore:
                 "UPDATE silver_runs SET status = 'FAILED', finished_at = now(), error = %s WHERE run_id = %s",
                 (error[:2000], run_id),
             )
+
+    def latest_silver_run(self, entity: str) -> SilverRun | None:
+        """The last COMMITTED run of one entity, or None if it never committed (§8.5)."""
+        row = self._conn.execute(
+            """
+            SELECT run_id, entity, started_at, finished_at, rows_upserted, rows_quarantined
+              FROM silver_runs
+             WHERE entity = %s AND status = 'COMMITTED'
+             ORDER BY started_at DESC
+             LIMIT 1
+            """,
+            (entity,),
+        ).fetchone()
+        return SilverRun(*row) if row else None
 
     # ------------------------------------------------------------ DQ results
 
