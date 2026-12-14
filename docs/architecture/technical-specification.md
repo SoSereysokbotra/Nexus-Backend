@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.16, for review |
+| **Status** | Draft v0.17, for review |
 | **Date** | 2026-12-14 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
@@ -20,6 +20,7 @@
 | **Changes in v0.14** | **Recorded from the M2 catalog and Silver build.** The Iceberg catalog is **Hive Metastore 3.1.3**, not 4.x: Iceberg's Hive client calls `get_table`, which Hive 4 removed (§15.4.2). The metastore holds an S3A key pair of its own (the maintenance component's), because it creates namespace directories itself. The Spark image as built: `spark-hadoop-cloud` for the S3A committer, Python 3.12 for driver and workers, the directory committer staging on local disk (§15.4.2). Silver as built (§7.2, §7.3): `silver.country_region`, runs and loaded batches tracked in `silver_runs` and `silver_batches`, one run id per attempt, rule counts taken before anything is written. Counted DQ checks take a `where` scope and never count a null key as a duplicate (§8.1). Measured catalog memory (§15.2). |
 | **Changes in v0.15** | **`gold.monthly_revenue_v2`: refunds are taken off once.** Silver holds a payment's current status, so a refunded payment is no longer `COMPLETED`; v1 read Q2 literally, left it out of gross and then subtracted it again. Q2 is restated for a current-state table and answered by v2; v1 stays published, unchanged, as §7.4 requires (§2.1, §7.4, §7.6). |
 | **Changes in v0.16** | **M2 acceptance checked against the running stack** (§18 M2): seven criteria met, one open, each with its evidence, on a lake rebuilt from a fresh seed. The generator now injects age defects that CUS-003 catches exactly (§4.6.6). |
+| **Changes in v0.17** | **Decisions for M3.** ADR-010 **Accepted**: Trino is the first SQL engine and the Hive Metastore the shared Iceberg catalog. Q7 decided: the benchmark runs at 1M and 10M payments on the laptop, 50M on a cloud VM in M7. New §7.4.1 defines every Gold column the M3 datasets publish. The M3 reconciliation compares Gold with the sources minus the records DQ excluded (§18). |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -900,6 +901,72 @@ Gold builds **join across source systems**: customers ↔ policies ↔ payments 
 
 **Publishing pattern:** Gold tables are written with `INSERT OVERWRITE` (or `MERGE`) in a single Iceberg commit, **after** the DQ gate passes. Readers therefore never see a half-built table. If the gate fails, the previous snapshot stays live.
 
+#### 7.4.1 Gold column definitions (v1, decided for M3)
+
+The table above names the columns; this section says what each one means. These definitions are part of the contract with the business (§2.1), so a later change to one is a new dataset version.
+
+**Common rules**
+- Every dataset is computed **as of a date**, `as_of_date`: a job parameter, by default the current UTC date, so a build and its reconciliation use the same day.
+- Inputs are Silver rows with `NOT _is_deleted`. Quarantined records are not in Silver, so they are in no Gold number.
+- A row whose logical reference is missing from Silver (an orphan, §8.3) is left out of every metric that needs that reference, and the job counts it in its summary.
+- Months are UTC months, stored as their first day. Money is `decimal(18,2)`, ratios are `decimal(10,4)` and day counts are `decimal(10,2)`.
+
+**Shared terms**
+
+| Term | Definition |
+|---|---|
+| Annual premium | `premium_amount ×` periods per year: `MONTHLY` 12, `QUARTERLY` 4, `ANNUAL` 1 |
+| Active policy on a day *d* (Q1) | `status = 'ACTIVE'` and `start_date ≤ d ≤ end_date` |
+| Coverage period | From `start_date` to `end_date`. A `LAPSED` or `CANCELLED` policy is covered until the day before it ended, taken as `date(updated_at) − 1 day` until `silver.policy_events` dates every transition (M4). A `PENDING` policy has no coverage. Coverage never runs past `as_of_date`. |
+| Received payment | `status IN ('COMPLETED', 'REFUNDED')`, dated by `payment_date` (as in `monthly_revenue_v2`) |
+| Processing days (Q4) | `closed_at − filed_at` in days, fractional |
+| p50, p90 | Exact percentiles with linear interpolation between ranks |
+
+**`gold.customer_360`** — one row per customer. Payments and claims are matched on their own `customer_id`.
+
+| Column | Definition |
+|---|---|
+| `full_name` | `first_name` + a space + `last_name` |
+| `email_masked` | The first character of the local part, `***`, then `@` and the domain (`j***@example.com`); null when there is no email |
+| `region` | From `silver.country_region`; null when the country is unknown |
+| `active_policy_count` | Active policies on `as_of_date` |
+| `total_annual_premium` | Sum of the annual premium of those policies |
+| `lifetime_paid` | Sum of `amount` of `COMPLETED` payments: money received and kept |
+| `outstanding_amount` | Sum of `amount` of `PENDING` and `FAILED` payments |
+| `overdue_amount` | The part of `outstanding_amount` that is overdue on `as_of_date` (Q5) |
+| `claim_count`, `total_claimed` | The customer's claims, and the sum of their `claim_amount` |
+| `last_payment_at` | The latest `payment_date` of a received payment |
+| `is_active_customer` | `active_policy_count ≥ 1` (Q1) |
+
+**`gold.claims_analytics`** — one row per filing month (`filed_month`), `policy_type` and `claim_type`. The policy type is the claim's policy's; a claim on an unknown policy is an orphan.
+
+| Column | Definition |
+|---|---|
+| `claim_count`, `total_claimed` | Claims filed, and the sum of their `claim_amount` |
+| `total_approved` | Sum of `approved_amount` (claims that have one) |
+| `approval_rate` | Claims `APPROVED` or `PAID` ÷ claims decided (`APPROVED`, `PAID` or `REJECTED`); null when none is decided |
+| `avg_processing_days`, `p50_processing_days`, `p90_processing_days` | Over the group's closed claims (Q4); null when none is closed |
+| `open_claims` | The group's claims with no `closed_at` |
+
+**`gold.policy_performance`** — one row per month and `policy_type`, from the first month with coverage to the month of `as_of_date`.
+
+| Column | Definition |
+|---|---|
+| `active_policies` | Policies whose coverage period overlaps the month |
+| `new_policies` | Policies whose `start_date` is in the month, `PENDING` ones excluded |
+| `lapsed_policies` | `LAPSED` policies whose `date(updated_at)` is in the month |
+| `premium_written` | Sum of the annual premium of the month's new policies |
+| `premium_earned` | Sum over policies of annual premium × days of coverage in the month ÷ 365 |
+| `claims_paid` | Sum of `approved_amount` of claims whose `PAID` event (`silver.claim_status_events`) is in the month |
+| `loss_ratio` | `claims_paid ÷ premium_earned`; null when nothing was earned |
+
+**`gold.payment_delinquency`** — one row per overdue payment on `as_of_date` (Q5), in the `as_of_date` partition; a run replaces only its own day.
+
+| Column | Definition |
+|---|---|
+| `days_overdue` | `as_of_date − due_date`, in days |
+| `aging_bucket` | `1-30`, `31-60`, `61-90` or `90+` |
+
 ### 7.5 Performance work (Milestone 3 learning objectives, turned into deliverables)
 - Explain plans saved for each Gold job in `docs/performance/`.
 - Broadcast join for small dimensions (customers, policies) against payments.
@@ -1529,7 +1596,7 @@ Defined in `infrastructure/compose/apps.yml`; one image per service from the §1
 
 ## 16. Architecture decision records
 
-Each record becomes its own file under `docs/decisions/` once accepted. Index: [docs/decisions/README.md](../decisions/README.md). **Accepted so far: ADR-002, ADR-003, ADR-023, ADR-024.**
+Each record becomes its own file under `docs/decisions/` once accepted. Index: [docs/decisions/README.md](../decisions/README.md). **Accepted so far: ADR-002, ADR-003, ADR-010, ADR-023, ADR-024.**
 
 | ADR | Decision | Status | Alternatives considered |
 |---|---|---|---|
@@ -1542,7 +1609,7 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 | 007 | Order record versions by source version (LSN / `updated_at`), never by arrival time | Proposed | Last-write-wins by ingestion time (wrong under reordering) |
 | 008 | Debezium JSON converter without Schema Registry in M4; revisit Avro + Schema Registry in M6 | Proposed | Avro from the start (more RAM and moving parts while learning) |
 | 009 | Custom YAML-driven DQ rules in PySpark | Proposed | Great Expectations or Soda (heavier; can wrap later) |
-| 010 | Trino as the first SQL engine (M3); HiveServer2 in M7. Hive Metastore as the shared Iceberg catalog | Proposed | Iceberg REST catalog / Nessie; Hive-only from the start |
+| [010](../decisions/ADR-010-trino-and-hive-metastore.md) | **Trino** as the first SQL engine (M3); HiveServer2 in M7. **Hive Metastore 3.1.3** as the shared Iceberg catalog for Spark and Trino (not 4.x, §15.4.2) | **Accepted** (2026-12-14) | Iceberg REST catalog / Nessie; Hive-only from the start |
 | 011 | Soft deletes (`deleted_at`) in batch-ingested sources | Proposed | Periodic full-key reconciliation to detect hard deletes |
 | 012 | Streaming job runs as a long-lived service, supervised by Airflow health checks, **not** as an Airflow task | Proposed | Airflow-launched streaming task (fights Airflow's batch model) |
 | 013 | UTC everywhere; money as `DECIMAL(12,2)`; single currency (USD) | Proposed | — |
@@ -1562,7 +1629,7 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 
 ## 17. Open questions for review
 
-**No open question blocks Milestone 1.** Decided so far: Q4 (v0.2); Q2 and Q9 (v0.3); Q1, Q3 and Q13 (v0.4); Q14 (v0.5); Q11 (v0.11). The remaining questions can be answered during the milestones that need them.
+**No open question blocks Milestone 1.** Decided so far: Q4 (v0.2); Q2 and Q9 (v0.3); Q1, Q3 and Q13 (v0.4); Q14 (v0.5); Q11 (v0.11); Q7 (v0.17). The remaining questions can be answered during the milestones that need them.
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -1576,7 +1643,7 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 | Q14 | ~~Bucket layout?~~ **Decided (v0.5):** one bucket per layer (`landing`, `bronze`, `silver`, `gold`, `platform`) with bucket-scoped permissions (ADR-024, §6.1). | — |
 | Q5 | **Should the Policy DB also use CDC** in M4, or payments only? | Payments only in M4; policies optionally in M6 as a stretch. |
 | Q6 | **History in Silver:** add SCD Type 2 for customers and policies (enables "as-of" analysis of policy status)? | Not in v1. Bronze keeps the history, so add SCD2 for policies in M6 if time allows. |
-| Q7 | **Benchmark scale:** is 50M payments on the laptop realistic, or do the largest runs go to a cloud VM? | 1M and 10M locally, 50M on a temporary Azure VM in M7. Document both. |
+| Q7 | ~~Benchmark scale?~~ **Decided (v0.17):** 1M and 10M payments on the laptop in M3; 50M on a temporary cloud VM in M7. Document both. | — |
 | Q8 | **Alert channel:** Discord, Slack, Telegram or email? | Discord or Slack webhook (free and easy to show in a demo). |
 | Q9 | ~~Management dashboard stack?~~ **Decided (v0.3):** backend = `data-api-service` (Spring Boot, §7.6); frontend = thin React app after M6 if time allows; Grafana until then. | — |
 | Q10 | **CI platform:** GitHub Actions? Public repository? | GitHub Actions, public repo (portfolio). Check that no secrets are committed before making it public. |
@@ -1641,7 +1708,7 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 
 **Acceptance criteria**
 - [ ] All five Gold datasets build on the Spark cluster and are queryable from Trino.
-- [ ] Gold reconciles with direct source queries (Q1–Q5 answers match to the cent and to the row).
+- [ ] Gold reconciles with direct source queries (Q1–Q5 answers match to the cent and to the row). The oracle queries run on the source databases and leave out exactly the records DQ excluded (quarantined, or orphaned for a metric that needs the reference), and the report counts them.
 - [ ] Benchmark report at 1M and 10M payments (hardware, configuration, wall time, peak memory), including where Pandas wins.
 - [ ] At least one documented optimization with before/after metrics (e.g. broadcast join, AQE, partition pruning).
 
