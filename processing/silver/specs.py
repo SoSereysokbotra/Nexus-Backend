@@ -185,6 +185,8 @@ class EntitySpec:
     deleted_at: str | None = None
     # Columns Silver derives that the contract does not have, as (name, Spark type).
     extra_columns: tuple[tuple[str, str], ...] = ()
+    # Child tables derived from the same rows in the same run (§7.1).
+    derived: tuple[DerivedTable, ...] = ()
     notes: str = ""
 
     @property
@@ -207,6 +209,66 @@ class EntitySpec:
     @property
     def quarantine_location(self) -> str:
         return paths.table_location(self.namespace, f"quarantine_{self.table_name}")
+
+
+@dataclass(frozen=True)
+class DerivedTable:
+    """A child table Silver derives from another one in the same run (§7.1, §7.2).
+
+    It has its own columns and key, and is written with the same guarded MERGE, so it is as
+    idempotent as the table it comes from."""
+
+    table_name: str  # claim_status_events
+    key: tuple[str, ...]  # the MERGE key, in column order
+    columns: tuple[tuple[str, str], ...]  # (name, Spark type), complete
+    standardize: Callable[[DataFrame], DataFrame]
+    namespace: str = "silver"
+    notes: str = ""
+
+    @property
+    def table(self) -> str:
+        return f"lake.{self.namespace}.{self.table_name}"
+
+    @property
+    def location(self) -> str:
+        return paths.table_location(self.namespace, self.table_name)
+
+
+def claim_status_events(claims: DataFrame) -> DataFrame:
+    """One row per (claim_id, status change), flattened from the claim's history (§7.1).
+
+    The history is append-only at the source, so an event, once written, keeps its values; the
+    guarded MERGE refreshes it from the claim version that produced it.
+    """
+    return claims.select(
+        F.col("claim_id"),
+        F.posexplode("__claim_history").alias("position", "event"),
+        F.col("_source_version"),
+        F.col("_last_updated_at"),
+    ).select(
+        F.col("claim_id"),
+        (F.col("position") + 1).cast("int").alias("sequence"),
+        F.upper(F.trim(F.col("event")["status"])).alias("status"),
+        F.col("event")["at"]["$date"].cast("timestamp").alias("changed_at"),
+        F.col("_source_version"),
+        F.col("_last_updated_at"),
+    )
+
+
+CLAIM_STATUS_EVENTS = DerivedTable(
+    table_name="claim_status_events",
+    key=("claim_id", "sequence"),
+    columns=(
+        ("claim_id", "string"),
+        ("sequence", "int"),
+        ("status", "string"),
+        ("changed_at", "timestamp"),
+        ("_source_version", "bigint"),
+        ("_last_updated_at", "timestamp"),
+    ),
+    standardize=claim_status_events,
+    notes="The child table of silver.claims; 1 row per status change (§7.1, §7.2).",
+)
 
 
 SPECS: dict[str, EntitySpec] = {
@@ -243,6 +305,7 @@ SPECS: dict[str, EntitySpec] = {
         standardize=claims,
         partition="months(filed_at)",
         extra_columns=(("closed_at", "timestamp"),),
+        derived=(CLAIM_STATUS_EVENTS,),
         notes="Flattened out of _raw_document; partitioned by filing month (§6.4, §7.1).",
     ),
 }

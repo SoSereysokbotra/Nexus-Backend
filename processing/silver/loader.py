@@ -9,8 +9,9 @@ The steps, in order:
    (§5.3, §7.1).
 4. **Standardize** to the contract's shape (§7.1).
 5. **Check** with the entity's rules; the `error` failures are separated out (§8).
-6. **Load** the valid rows with a MERGE guarded by `_source_version`, and add the rejected
-   versions to `silver.quarantine_<entity>` (§7.1, §8.4).
+6. **Load** the valid rows with a MERGE guarded by `_source_version`, add the rejected
+   versions to `silver.quarantine_<entity>` (§7.1, §8.4), and write the child tables the
+   entity derives (§7.2, `silver.claim_status_events`).
 7. **Record** the rule counts in `platform_meta.dq_results` and the run in `silver_runs`
    (§8.6).
 
@@ -40,7 +41,7 @@ from processing.common import paths, tables
 from processing.common.dq import engine
 from processing.common.dq import rules as dq_rules
 from processing.common.dq.engine import ERROR_OK, FAILED, REASONS
-from processing.silver.specs import EntitySpec
+from processing.silver.specs import DerivedTable, EntitySpec
 
 QUARANTINE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("_record_id", "string"),
@@ -134,6 +135,9 @@ def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, ful
         valid.select(*columns).createOrReplaceTempView("silver_source")
         spark.sql(tables.merge_sql(spec.table, "silver_source", key=contract.primary_key, columns=columns))
 
+        for derived in spec.derived:
+            _load_derived(spark, derived, valid)
+
         if summary.rows_quarantined:
             _load_quarantine(spark, spec, contract, rejected)
 
@@ -179,6 +183,14 @@ def _add_silver_columns(contract: Contract, spec: EntitySpec):
         )
 
     return transform
+
+
+def _load_derived(spark: SparkSession, derived: DerivedTable, valid: DataFrame) -> None:
+    """Writes a child table from the same valid rows, with the same guarded MERGE (§7.1)."""
+    spark.sql(tables.create_columns_sql(derived.table, derived.columns, location=derived.location))
+    columns = [name for name, _ in derived.columns]
+    derived.standardize(valid).select(*columns).createOrReplaceTempView("derived_source")
+    spark.sql(tables.merge_sql(derived.table, "derived_source", key=derived.key, columns=columns))
 
 
 def _load_quarantine(spark: SparkSession, spec: EntitySpec, contract: Contract, rejected: DataFrame) -> None:
