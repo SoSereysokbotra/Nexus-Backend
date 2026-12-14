@@ -1,0 +1,38 @@
+# Data-quality rules for policy.policies (spec §8.2).
+#
+# `error` rules quarantine the record (§8.4); `warn` rules count it and let it through.
+# POL-004 is the cross-system orphan rule of §8.3: a policy may legitimately reach the lake
+# before the customer it belongs to, so it is counted and flagged, never rejected.
+
+- id: POL-001
+  entity: policies
+  check: expr
+  expression: premium_amount > 0
+  severity: error
+  description: the premium of a policy must be positive
+
+- id: POL-002
+  entity: policies
+  check: expr
+  expression: end_date >= start_date
+  severity: error
+  description: a policy must not end before it starts
+
+- id: POL-003
+  entity: policies
+  check: expr
+  expression: >
+    policy_type IN ('AUTO', 'HOME', 'HEALTH', 'LIFE', 'TRAVEL')
+    AND status IN ('PENDING', 'ACTIVE', 'LAPSED', 'CANCELLED', 'EXPIRED')
+    AND billing_frequency IN ('MONTHLY', 'QUARTERLY', 'ANNUAL')
+  severity: error
+  description: policy_type, status and billing_frequency must be contract enum codes
+
+- id: POL-004
+  entity: policies
+  check: exists_in
+  columns: [customer_id]
+  table: lake.silver.customers
+  key: customer_id
+  severity: warn
+  description: customer_id must exist in silver.customers (orphan, §8.3)

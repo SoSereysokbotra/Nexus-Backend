@@ -1,0 +1,46 @@
+# Data-quality rules for claims.claims (spec §8.2).
+#
+# Claims are flattened in Silver (§7.1). CLM-004 reads `__claim_history`, the parsed
+# status_history array that processing/silver/specs.py derives from the document; it is a
+# check column, not a Silver column.
+#
+# Every rule here is row-level: the account in §8.2 has no orphan rule for claims, because
+# a claim is filed against a policy that already existed when the incident happened.
+
+- id: CLM-001
+  entity: claims
+  check: expr
+  expression: claim_amount > 0
+  severity: error
+  description: a claim must ask for a positive amount
+
+- id: CLM-002
+  entity: claims
+  check: expr
+  expression: approved_amount IS NULL OR approved_amount <= claim_amount
+  severity: error
+  description: an approved amount must not exceed the claimed amount
+
+- id: CLM-003
+  entity: claims
+  check: expr
+  expression: incident_date <= filed_at
+  severity: error
+  description: a claim cannot be filed before the incident it reports
+
+- id: CLM-004
+  entity: claims
+  check: expr
+  expression: >
+    size(__claim_history) BETWEEN 1 AND 4
+    AND element_at(__claim_history, 1).status = 'SUBMITTED'
+    AND element_at(__claim_history, size(__claim_history)).status = status
+    AND (size(__claim_history) < 2 OR element_at(__claim_history, 2).status = 'UNDER_REVIEW')
+    AND (size(__claim_history) < 3 OR element_at(__claim_history, 3).status IN ('APPROVED', 'REJECTED'))
+    AND (size(__claim_history) < 4
+         OR (element_at(__claim_history, 4).status = 'PAID'
+             AND element_at(__claim_history, 3).status = 'APPROVED'))
+  severity: warn
+  description: >
+    status_history must follow SUBMITTED -> UNDER_REVIEW -> (APPROVED -> PAID) | REJECTED,
+    ending at the claim's current status

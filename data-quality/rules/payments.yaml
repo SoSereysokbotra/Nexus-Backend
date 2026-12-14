@@ -1,0 +1,36 @@
+# Data-quality rules for payment.payments (spec §8.2).
+#
+# `error` rules quarantine the record (§8.4); PAY-004 is the cross-system orphan rule of
+# §8.3 and is counted, never quarantined: a payment can arrive before its policy does.
+# PAY-003 follows the source contract: payment_date is set when the payment is COMPLETED
+# and stays set through a refund, so only COMPLETED rows have to carry it.
+
+- id: PAY-001
+  entity: payments
+  check: expr
+  expression: amount > 0
+  severity: error
+  description: a payment amount must be positive (a refund is a status, not a negative amount)
+
+- id: PAY-002
+  entity: payments
+  check: expr
+  expression: currency = 'USD'
+  severity: error
+  description: the platform is single-currency, so currency must be USD (ADR-013)
+
+- id: PAY-003
+  entity: payments
+  check: expr
+  expression: status <> 'COMPLETED' OR payment_date IS NOT NULL
+  severity: error
+  description: a COMPLETED payment must carry the time it was paid
+
+- id: PAY-004
+  entity: payments
+  check: exists_in
+  columns: [policy_id]
+  table: lake.silver.policies
+  key: policy_id
+  severity: warn
+  description: policy_id must exist in silver.policies (orphan, §8.3)
