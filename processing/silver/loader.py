@@ -1,0 +1,236 @@
+"""Bronze -> Silver for one entity (spec §7.1, §7.2, §8).
+
+The steps, in order:
+
+1. **Which batches?** The ones `platform_meta` says are COMMITTED and that no earlier run
+   recorded as loaded (or all of them with ``--full``, §7.3).
+2. **Read Bronze** through the batch manifest, never by listing a folder (§5.1).
+3. **Deduplicate** on the primary key, keeping each record's highest `_source_version`
+   (§5.3, §7.1).
+4. **Standardize** to the contract's shape (§7.1).
+5. **Check** with the entity's rules; the `error` failures are separated out (§8).
+6. **Load** the valid rows with a MERGE guarded by `_source_version`, and add the rejected
+   versions to `silver.quarantine_<entity>` (§7.1, §8.4).
+7. **Record** the rule counts in `platform_meta.dq_results` and the run in `silver_runs`
+   (§8.6).
+
+Nothing is written to Silver until step 6, and the Silver table gets one Iceberg commit (the
+quarantine table its own), so a reader never sees half a load. The rule counts of step 7 are
+computed before step 6: a rule that cannot run (a missing reference table) fails the run
+before anything is written.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
+
+from ingestion import contracts
+from ingestion.contracts import Contract
+from ingestion.metadata.store import BatchRun, MetadataStore
+from processing.common import paths, tables
+from processing.common.dq import engine
+from processing.common.dq import rules as dq_rules
+from processing.common.dq.engine import ERROR_OK, FAILED, REASONS
+from processing.silver.specs import EntitySpec
+
+QUARANTINE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("_record_id", "string"),
+    ("_batch_id", "string"),
+    ("_source_system", "string"),
+    ("_source_entity", "string"),
+    ("record", "string"),
+    ("failed_rules", "array<string>"),
+    ("failure_reasons", "array<string>"),
+    ("quarantined_at", "timestamp"),
+    ("resolution_status", "string"),
+)
+
+
+@dataclass
+class Summary:
+    entity: str
+    status: str  # COMMITTED, SKIPPED or FAILED
+    run_id: str | None = None
+    batches: int = 0
+    rows_read: int = 0
+    rows_dropped: int = 0
+    rows_loaded: int = 0
+    rows_quarantined: int = 0
+    error_rate: float = 0.0
+    failed_by_rule: dict[str, int] = field(default_factory=dict)
+    error: str | None = None
+
+    def json(self) -> str:
+        return json.dumps(asdict(self), separators=(",", ":"), default=str)
+
+
+def run_id_for(entity: str, batches: list[BatchRun], attempted_at: datetime) -> str:
+    """One id per attempt, so a re-run or a ``--full`` rebuild keeps the earlier run's record."""
+    first = batches[0].batch_id if batches else "-"
+    last = batches[-1].batch_id if batches else "-"
+    stamp = attempted_at.isoformat(timespec="microseconds")
+    return hashlib.sha256(f"{entity}|{first}|{last}|{stamp}".encode()).hexdigest()[:16]
+
+
+def bronze_uris(batches: list[BatchRun]) -> list[str]:
+    """The batches' Parquet files as ``s3a://`` URIs; ``batch_runs.files`` holds bucket keys."""
+    return [paths.layer("BUCKET_BRONZE", key) for batch in batches for key in (batch.files or [])]
+
+
+def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, full: bool = False) -> Summary:
+    """Loads one Silver table; returns what happened (see the module docstring)."""
+    contract = contracts.load(spec.contract)
+    system, entity = contract.source_system, contract.source_entity
+    summary = Summary(spec.entity, "SKIPPED")
+
+    batches = metadata.committed_batches(system, entity) if full else metadata.pending_batches(system, entity)
+    files = bronze_uris(batches)
+    if not files:
+        return summary
+
+    run_id = run_id_for(contract.name, batches, datetime.now(UTC))
+    summary.run_id, summary.batches = run_id, len(batches)
+    metadata.start_silver(run_id, contract.name, full_rebuild=full)
+    try:
+        raw = spark.read.parquet(*files)
+        summary.rows_read = raw.count()
+
+        bronze = (
+            raw.transform(_deduplicate(contract))
+            .transform(spec.standardize)
+            .transform(_add_silver_columns(contract, spec))
+        )
+        rules = dq_rules.for_entity(spec.entity)
+        checked = engine.with_checks(bronze, rules).cache()
+        loaded = checked.count()
+        summary.rows_dropped = max(0, summary.rows_read - loaded)
+
+        valid = checked.filter(F.col(ERROR_OK))
+        rejected = checked.filter(~F.col(ERROR_OK))
+        summary.rows_loaded = valid.count()
+        summary.rows_quarantined = rejected.count()
+        summary.error_rate = round(engine.rejection_rate(summary.rows_quarantined, loaded), 6)
+        counts = _dq_counts(checked, rules, spark)
+
+        spark.sql(tables.create_table_sql(spec.table, contract, location=spec.location, partition=spec.partition))
+        columns = tables.table_columns(contract)
+        valid.select(*columns).createOrReplaceTempView("silver_source")
+        spark.sql(tables.merge_sql(spec.table, "silver_source", key=contract.primary_key, columns=columns))
+
+        if summary.rows_quarantined:
+            _load_quarantine(spark, spec, contract, rejected)
+
+        summary.failed_by_rule = _record_dq(metadata, contract, run_id, counts, rules)
+        metadata.commit_silver(
+            run_id,
+            contract.name,
+            batch_ids=[batch.batch_id for batch in batches],
+            rows_upserted=summary.rows_loaded,
+            rows_quarantined=summary.rows_quarantined,
+            rows_dropped=summary.rows_dropped,
+        )
+        summary.status = "COMMITTED"
+        return summary
+    except BaseException as err:
+        metadata.fail_silver(run_id, f"{type(err).__name__}: {err}")
+        summary.status, summary.error = "FAILED", f"{type(err).__name__}: {err}"
+        raise
+    finally:
+        if "checked" in locals():
+            checked.unpersist()
+
+
+def _deduplicate(contract: Contract):
+    def transform(df: DataFrame) -> DataFrame:
+        return tables.latest_versions(df, contract.primary_key)
+
+    return transform
+
+
+def _add_silver_columns(contract: Contract, spec: EntitySpec):
+    """The five §7.1 columns, next to the lineage columns quarantine needs."""
+    updated = F.col(contract.watermark) if contract.watermarked else F.col("_ingested_at")
+    deleted = F.col(spec.deleted_at).isNotNull() if spec.deleted_at else F.lit(False)
+
+    def transform(df: DataFrame) -> DataFrame:
+        return (
+            df.withColumn("_source_version", F.col("_source_version").cast("bigint"))
+            .withColumn("_first_seen_at", F.col("_ingested_at"))
+            .withColumn("_last_updated_at", updated)
+            .withColumn("_last_batch_id", F.col("_batch_id"))
+            .withColumn("_is_deleted", deleted)
+        )
+
+    return transform
+
+
+def _load_quarantine(spark: SparkSession, spec: EntitySpec, contract: Contract, rejected: DataFrame) -> None:
+    """Writes the rejected record versions to `silver.quarantine_<entity>` (§8.4)."""
+    fields = [f"  {name:<18} {kind}" for name, kind in QUARANTINE_COLUMNS]
+    spark.sql(
+        f"CREATE TABLE IF NOT EXISTS {spec.quarantine_table} (\n"
+        + ",\n".join(fields)
+        + "\n)\nUSING iceberg"
+        + f"\nLOCATION '{spec.quarantine_location}'"
+        + "\nTBLPROPERTIES ('format-version' = '2')"
+    )
+    source_columns = [column.name for column in contract.bronze_columns]
+    (
+        rejected.select(
+            F.col("_record_id"),
+            F.col("_batch_id"),
+            F.col("_source_system"),
+            F.col("_source_entity"),
+            F.to_json(F.struct(*[F.col(name) for name in source_columns])).alias("record"),
+            F.col(FAILED).alias("failed_rules"),
+            F.col(REASONS).alias("failure_reasons"),
+            F.current_timestamp().alias("quarantined_at"),
+            F.lit("OPEN").alias("resolution_status"),
+        )
+        .dropDuplicates(["_record_id"])
+        .createOrReplaceTempView("quarantine_source")
+    )
+    spark.sql(tables.quarantine_sql(spec.quarantine_table, "quarantine_source"))
+
+
+def _dq_counts(checked: DataFrame, rules: list[dq_rules.Rule], spark: SparkSession) -> list[tuple[str, int, int]]:
+    """(rule id, passed, failed) for every rule: the row-level ones, then the counted ones."""
+    counts = engine.rule_counts(checked, rules)
+    total = engine.total_rows(checked)
+    for rule_id, failed in engine.unique_counts(checked, rules):
+        counts.append((rule_id, total - failed, failed))
+    for rule_id, failed in engine.reference_counts(checked, rules, spark):
+        counts.append((rule_id, total - failed, failed))
+    return counts
+
+
+def _record_dq(
+    metadata: MetadataStore,
+    contract: Contract,
+    run_id: str,
+    counts: list[tuple[str, int, int]],
+    rules: list[dq_rules.Rule],
+) -> dict[str, int]:
+    """Writes one dq_results row per rule (§8.6) and returns the failed counts per rule."""
+    descriptions = {rule.id: rule.description for rule in rules}
+    severity = {rule.id: rule.severity for rule in rules}
+    failed_by_rule: dict[str, int] = {}
+    for rule_id, passed, failed in counts:
+        failed_by_rule[rule_id] = failed
+        metadata.record_dq(
+            run_id=run_id,
+            source_system=contract.source_system,
+            source_entity=contract.source_entity,
+            rule_id=rule_id,
+            severity=severity.get(rule_id, "warn"),
+            passed=passed,
+            failed=failed,
+            details={"description": descriptions.get(rule_id, "")},
+        )
+    return failed_by_rule
