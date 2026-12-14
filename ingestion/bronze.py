@@ -166,6 +166,24 @@ class BatchWriter:
         if leftovers:
             self.store.delete(leftovers)
 
+    def adopt_staging(self) -> bool:
+        """Carry on a batch whose earlier attempt was interrupted, instead of starting over.
+
+        Used with a resumable source (an API that pages, §5.1): the files of the pages that were
+        already written stay, their rows and bytes are counted from the files themselves, and
+        :meth:`stage` continues the part numbering after them. Returns False, and changes
+        nothing, when there is nothing to continue.
+        """
+        keys = [key for key in self.store.list(staging_prefix(self.batch_id)) if key.endswith(".parquet")]
+        if not keys:
+            return False
+        for key in keys:
+            data = self.store.get(key)
+            self.rows += pq.read_metadata(io.BytesIO(data)).num_rows
+            self.bytes += len(data)
+        self.staged = keys
+        return True
+
     def stage(self, rows: Sequence[Mapping[str, Any]]) -> str | None:
         """Write one chunk as the next staged Parquet file (§5.1 step 6); returns its key."""
         if not rows:

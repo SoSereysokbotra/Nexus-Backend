@@ -33,6 +33,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import psycopg
 from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 from pymongo.errors import ConnectionFailure
@@ -57,6 +58,9 @@ BACKOFF_CAP_S = 30.0
 RETRYABLE = (
     psycopg.OperationalError,
     ConnectionFailure,
+    # A resumable source (the Claims API) re-raises transport errors so the attempt restarts,
+    # this time continuing from the last written page.
+    httpx.TransportError,
     EndpointConnectionError,
     ConnectionClosedError,
     ConnectTimeoutError,
@@ -182,7 +186,7 @@ class Extractor:
         started = self.metadata.start(spec, contract_version=contract.version, pipeline_run_id=pipeline_run_id)
         try:
             writer = BatchWriter(self.objects, contract, spec.batch_id, started.ingested_at)
-            writer.reset_staging()
+            self._prepare(source, spec, writer)
             for chunk in source.read(window, self.chunk_size):
                 writer.stage(chunk)
             files = writer.publish()
@@ -197,6 +201,27 @@ class Extractor:
             raise
         result.status, result.rows, result.bytes, result.files = "COMMITTED", writer.rows, writer.bytes, files
         result.lag_s = round((datetime.now(UTC) - window.end).total_seconds(), 3)
+
+    def _prepare(self, source: Source, spec: BatchSpec, writer: BatchWriter) -> None:
+        """Gets staging and the source ready for this attempt (§5.1 API extraction).
+
+        A plain source rewrites the batch from the beginning, so staging is cleared. A resumable
+        source that stored a cursor and whose staged pages survived continues after them: only
+        the pages after the cursor are read again, so the batch's content is the same as if it
+        had never been interrupted, and its row count still covers every page.
+        """
+        if not isinstance(source, sources.Resumable):
+            writer.reset_staging()
+            return
+        cursor = self.metadata.resume_cursor(spec.batch_id)
+        resumed = cursor is not None and writer.adopt_staging()
+        if not resumed:
+            self.metadata.set_cursor(spec.batch_id, None)
+            writer.reset_staging()
+        source.resume(cursor if resumed else None)
+        source.on_cursor = lambda value: self.metadata.set_cursor(spec.batch_id, value)
+        if resumed:
+            log.info("%s: resuming batch %s after its stored cursor", spec.source_entity, spec.batch_id)
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -265,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = Result(contract.name, "FAILED", error=f"{type(err).__name__}: {err}")
                 failed = True
             finally:
-                if isinstance(source, sources.MongoSource):
+                if isinstance(source, (sources.MongoSource, sources.ClaimsApiSource)):
                     source.close()
             print(result.json(), flush=True)
     return 1 if failed else 0

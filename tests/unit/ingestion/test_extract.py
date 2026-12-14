@@ -48,6 +48,12 @@ class FakeMetadata:
     def fail(self, spec, error):
         self.batches[spec.batch_id].update(status="FAILED", error=error)
 
+    def set_cursor(self, batch_id, cursor):
+        self.batches.setdefault(batch_id, {"attempt": 0, "ingested_at": INGESTED})["cursor"] = cursor
+
+    def resume_cursor(self, batch_id):
+        return self.batches.get(batch_id, {}).get("cursor")
+
 
 class FakeSource:
     def __init__(self, rows, *, now=NOW, fail_reads: int = 0, error: type[BaseException] = ConnectionError):
@@ -68,6 +74,34 @@ class FakeSource:
                 self.fail_reads -= 1
                 raise self.error("source went away")
             yield selected[start : start + chunk_size]
+
+
+class PagingSource:
+    """A resumable source: one chunk per page, a stored cursor, and a failure it plans once."""
+
+    def __init__(self, pages, *, fail_on_page: int | None = None) -> None:
+        self.pages = pages
+        self.fail_on_page = fail_on_page
+        self.cursor = None
+        self.on_cursor = None
+        self.reads: list[str | None] = []
+
+    def now(self):
+        return NOW
+
+    def resume(self, cursor):
+        self.cursor = cursor
+
+    def read(self, window, chunk_size):
+        self.reads.append(self.cursor)
+        start = int(self.cursor[1:]) + 1 if self.cursor else 0
+        for index in range(start, len(self.pages)):
+            if self.fail_on_page == index:
+                self.fail_on_page = None
+                raise ConnectionError("the API connection dropped")
+            yield self.pages[index]
+            if self.on_cursor is not None:
+                self.on_cursor(f"p{index}")
 
 
 def customer(customer_id: int, updated_at: datetime) -> dict:
@@ -251,6 +285,45 @@ def test_a_rerun_of_the_same_window_is_identical(contract, object_store):
     assert again.files == first.files
     assert {key: object_store.get(key) for key in again.files} == before
     assert object_store.list("") == sorted(first.files)
+
+
+def test_a_resumed_attempt_continues_after_the_stored_cursor(contract, object_store):
+    """§5.1: a retried API extraction re-reads only the pages after the last one it staged."""
+    metadata = FakeMetadata()
+    source = PagingSource([ROWS[0:2], ROWS[2:4], ROWS[4:5]], fail_on_page=1)
+
+    result = extractor(metadata, object_store).run(contract, source, window=Window(T0, NOW))
+
+    assert result.status == "COMMITTED"
+    assert result.attempts == 2
+    assert source.reads == [None, "p0"], "the retry continued after the staged page"
+    assert result.rows == 5, "the adopted page's rows are counted too"
+    assert len(result.files) == 3
+    batch = metadata.batches[result.batch_id]
+    assert batch["rows"] == 5
+    assert batch["cursor"] == "p2"
+    # Every row appears once: no page was read twice into the batch.
+    rows = [row for key in result.files for row in pq.read_table(io.BytesIO(object_store.get(key))).to_pylist()]
+    assert sorted(row["customer_id"] for row in rows) == [1, 2, 3, 4, 5]
+
+
+def test_a_rerun_of_a_finished_batch_starts_from_the_beginning(contract, object_store):
+    metadata = FakeMetadata()
+    window = Window(T0, NOW)
+    extractor(metadata, object_store).run(contract, PagingSource([ROWS[0:2], ROWS[2:5]]), window=window)
+
+    again = PagingSource([ROWS[0:2], ROWS[2:5]])
+    result = extractor(metadata, object_store).run(contract, again, window=window)
+
+    assert again.reads == [None], "a finished batch is not resumed"
+    assert result.rows == 5
+    assert len(result.files) == 2
+
+
+def test_a_plain_source_does_not_touch_the_cursor(contract, object_store):
+    metadata = FakeMetadata()
+    result = extractor(metadata, object_store).run(contract, FakeSource(ROWS), window=Window(T0, NOW))
+    assert "cursor" not in metadata.batches[result.batch_id]
 
 
 # --------------------------------------------------------------- CLI arguments

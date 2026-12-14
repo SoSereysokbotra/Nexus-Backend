@@ -11,14 +11,17 @@ skip rows nor double-count beyond the overlap.
 
 from __future__ import annotations
 
+import json
 import os
-from collections.abc import Iterator
-from dataclasses import dataclass
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
+import httpx
 import psycopg
 from bson import Decimal128, ObjectId, json_util
 from dotenv import load_dotenv
@@ -52,6 +55,19 @@ class Source(Protocol):
     def now(self) -> datetime: ...
 
     def read(self, window: Window, chunk_size: int) -> Iterator[list[dict[str, Any]]]: ...
+
+
+@runtime_checkable
+class Resumable(Protocol):
+    """A source that pages, and can carry on from the page it last wrote (§5.1).
+
+    The extractor sets the last written cursor before reading again after a failure, so a
+    retried attempt continues instead of re-reading pages it already staged.
+    """
+
+    on_cursor: Callable[[str], None] | None
+
+    def resume(self, cursor: str | None) -> None: ...
 
 
 def load_env() -> None:
@@ -203,9 +219,182 @@ def _bronze_value(value: Any) -> Any:
     return value
 
 
-def for_contract(contract: Contract) -> PostgresSource | MongoSource:
+# ------------------------------------------------------------------ Claims API
+
+
+@dataclass
+class ClaimsApiSource:
+    """Reads claims through the Claims extraction API instead of MongoDB (§5.1, ADR-021).
+
+    Pages are keyset pages of 500 by default; the source follows ``nextCursor`` until the API
+    has no more or an item reaches ``window.end`` (items are ordered by ``updated_at``, so the
+    first one at the end means the rest is in the next window).
+
+    - ``429``: waits for ``Retry-After`` and asks again. It is not a failure, so a busy service
+      never costs the batch an attempt.
+    - ``5xx``, timeouts and connection errors: exponential backoff, up to five attempts per
+      page; then the batch fails and the extractor's retry policy takes over.
+    - It also keeps itself below the published rate, so a healthy service is not throttled.
+
+    Each item is stored exactly as the direct MongoDB read would store it: the API returns
+    relaxed Extended JSON, which this class decodes and re-encodes with the same options, so
+    ``_raw_document`` of the two paths is byte-identical.
+    """
+
+    contract: Contract
+    base_url: str
+    api_key: str
+    page_size: int = 500
+    min_interval_s: float = 0.11  # just under the API's 10 requests/s
+    max_page_attempts: int = 5
+    timeout_s: float = 60.0
+    client: httpx.Client | None = None
+    sleep: Callable[[float], None] = time.sleep
+    monotonic: Callable[[], float] = time.monotonic
+    on_cursor: Callable[[str], None] | None = None
+    _cursor: str | None = field(init=False, default=None)
+    _last_request: float = field(init=False, default=0.0)
+    _clock_from_api: datetime | None = field(init=False, default=None)
+
+    def __post_init__(self) -> None:
+        if not self.contract.is_document:
+            raise ValueError(f"{self.contract.name} has no promoted keys; the API returns whole documents")
+
+    @classmethod
+    def from_env(cls, contract: Contract, **overrides: Any) -> ClaimsApiSource:
+        load_env()
+        url = os.environ.get("CLAIMS_API_URL", "").strip() or "http://127.0.0.1:8084"
+        return cls(contract, url.rstrip("/"), _require("EXTRACTOR_API_KEY"), **overrides)
+
+    def resume(self, cursor: str | None) -> None:
+        self._cursor = cursor
+
+    def _http(self) -> httpx.Client:
+        if self.client is None:
+            self.client = httpx.Client(
+                base_url=self.base_url,
+                headers={"Authorization": f"ApiKey {self.api_key}"},
+                timeout=self.timeout_s,
+            )
+        return self.client
+
+    def close(self) -> None:
+        if self.client is not None:
+            self.client.close()
+            self.client = None
+
+    def now(self) -> datetime:
+        """The API's own clock, from the ``asOf`` of a one-item page (the source's clock, §5.1)."""
+        page = self._get_page(updated_since=None, limit=1, cursor=None)
+        self._clock_from_api = page["asOf"]
+        return self._clock_from_api
+
+    def read(self, window: Window, chunk_size: int) -> Iterator[list[dict[str, Any]]]:
+        cursor = self._cursor
+        while True:
+            page = self._get_page(window.start, min(chunk_size, self.page_size), cursor)
+            rows, reached_end = self._trim(page["items"], window.end)
+            if rows:
+                yield rows
+            if reached_end or page["nextCursor"] is None:
+                return
+            # Saved only after the chunk is yielded, i.e. after it is staged: a crash then
+            # repeats at most the page that was lost, never skips one.
+            cursor = page["nextCursor"]
+            if self.on_cursor is not None:
+                self.on_cursor(cursor)
+
+    def row(self, item: dict[str, Any]) -> dict[str, Any]:
+        """The Bronze row of one API item: promoted keys plus ``_raw_document`` (§5.1)."""
+        document = json_util.loads(json.dumps(item))
+        row = {column.name: _bronze_value(document.get(column.name)) for column in self.contract.bronze_columns}
+        row[RAW_DOCUMENT_COLUMN] = json_util.dumps(document, json_options=RAW_JSON_OPTIONS)
+        return row
+
+    def _trim(self, items: list[dict[str, Any]], until: datetime) -> tuple[list[dict[str, Any]], bool]:
+        rows: list[dict[str, Any]] = []
+        for item in items:
+            if self._updated_at(item) >= until:
+                return rows, True
+            rows.append(self.row(item))
+        return rows, False
+
+    @staticmethod
+    def _updated_at(item: dict[str, Any]) -> datetime:
+        raw = item.get("updated_at")
+        value = raw["$date"] if isinstance(raw, dict) else raw
+        text = str(value)
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        # BSON dates come back with milliseconds; fromisoformat takes 3 or 6 digits.
+        return _utc(datetime.fromisoformat(text))
+
+    def _get_page(self, updated_since: datetime | None, limit: int, cursor: str | None) -> dict[str, Any]:
+        params: dict[str, Any] = {"limit": limit}
+        if updated_since is not None:
+            params["updatedSince"] = updated_since.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = self._request(params)
+        return {
+            "items": page.get("items") or [],
+            "nextCursor": page.get("nextCursor"),
+            "asOf": self._updated_at({"updated_at": page["asOf"]}),
+        }
+
+    def _request(self, params: dict[str, Any]) -> dict[str, Any]:
+        for attempt in range(self.max_page_attempts):
+            self._pace()
+            try:
+                response = self._http().get("/v1/claims", params=params)
+            except httpx.TransportError:  # connection refused, timeout, reset
+                if attempt + 1 == self.max_page_attempts:
+                    raise
+                self.sleep(min(30.0, 2.0**attempt))
+                continue
+            if response.status_code == 429:
+                self.sleep(_retry_after(response, default=1.0))
+                continue
+            if response.status_code >= 500:
+                if attempt + 1 == self.max_page_attempts:
+                    raise RuntimeError(
+                        f"Claims API returned {response.status_code} for {params}: {response.text[:500]}"
+                    )
+                self.sleep(min(30.0, 2.0**attempt))
+                continue
+            if response.status_code != 200:
+                raise RuntimeError(f"Claims API returned {response.status_code} for {params}: {response.text[:500]}")
+            return response.json()
+        raise RuntimeError(f"Claims API did not answer after {self.max_page_attempts} attempts: {params}")
+
+    def _pace(self) -> None:
+        """Keep under the API's rate limit instead of spending it on 429s."""
+        wait = self.min_interval_s - (self.monotonic() - self._last_request)
+        if self._last_request and wait > 0:
+            self.sleep(wait)
+        self._last_request = self.monotonic()
+
+
+def _retry_after(response: httpx.Response, *, default: float) -> float:
+    value = response.headers.get("Retry-After")
+    if not value:
+        return default
+    try:
+        return max(float(value), 0.1)
+    except ValueError:
+        return default
+
+
+def for_contract(
+    contract: Contract, *, claims_source: str | None = None
+) -> PostgresSource | MongoSource | ClaimsApiSource:
     if contract.is_document:
-        return MongoSource(contract)
+        # §5.1: from M2 the platform reads claims through the API. CLAIMS_SOURCE=mongo keeps
+        # the M1 path for comparisons and the NiFi POC.
+        chosen = (claims_source or os.environ.get("CLAIMS_SOURCE", "api")).strip().lower()
+        if chosen == "mongo":
+            return MongoSource(contract)
+        return ClaimsApiSource.from_env(contract)
     settings = POSTGRES_SOURCES.get(contract.source_system)
     if settings is None:
         raise ConfigError(f"no source connection for {contract.source_system!r} ({contract.name})")
