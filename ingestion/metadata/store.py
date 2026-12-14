@@ -230,6 +230,78 @@ class MetadataStore:
         ).fetchall()
         return [BatchRun(*row) for row in rows]
 
+    # ------------------------------------------------------------ Silver runs (§7.2, §7.3)
+
+    def pending_batches(self, source_system: str, source_entity: str) -> list[BatchRun]:
+        """Committed Bronze batches this entity's Silver table does not hold yet, oldest window first."""
+        rows = self._conn.execute(
+            f"""
+            SELECT {_BATCH_COLUMNS} FROM batch_runs b
+             WHERE b.source_system = %s AND b.source_entity = %s AND b.status = 'COMMITTED'
+               AND NOT EXISTS (
+                   SELECT 1 FROM silver_batches s
+                    WHERE s.entity = %s AND s.batch_id = b.batch_id)
+             ORDER BY b.window_start, b.window_end
+            """,
+            (source_system, source_entity, f"{source_system}.{source_entity}"),
+        ).fetchall()
+        return [BatchRun(*row) for row in rows]
+
+    def start_silver(self, run_id: str, entity: str, *, full_rebuild: bool = False) -> None:
+        """Registers a Silver run. A re-run with the same id restarts it."""
+        with self._conn.transaction():
+            self._conn.execute(
+                """
+                INSERT INTO silver_runs AS r (run_id, entity, status, full_rebuild)
+                VALUES (%s, %s, 'RUNNING', %s)
+                ON CONFLICT (run_id) DO UPDATE
+                   SET status = 'RUNNING', started_at = now(), finished_at = NULL, error = NULL,
+                       full_rebuild = EXCLUDED.full_rebuild
+                """,
+                (run_id, entity, full_rebuild),
+            )
+
+    def commit_silver(
+        self,
+        run_id: str,
+        entity: str,
+        *,
+        batch_ids: list[str],
+        rows_upserted: int,
+        rows_quarantined: int,
+        rows_dropped: int = 0,
+    ) -> None:
+        """Marks a Silver run COMMITTED and records its batches, in one transaction."""
+        with self._conn.transaction():
+            updated = self._conn.execute(
+                """
+                UPDATE silver_runs
+                   SET status = 'COMMITTED', finished_at = now(), source_batches = %s,
+                       rows_upserted = %s, rows_quarantined = %s, rows_dropped = %s, error = NULL
+                 WHERE run_id = %s AND status = 'RUNNING'
+                """,
+                (Jsonb(batch_ids), rows_upserted, rows_quarantined, rows_dropped, run_id),
+            ).rowcount
+            if updated != 1:
+                raise RuntimeError(f"Silver run {run_id} is not RUNNING; refusing to commit it")
+            for batch_id in batch_ids:
+                self._conn.execute(
+                    """
+                    INSERT INTO silver_batches (entity, batch_id, run_id) VALUES (%s, %s, %s)
+                    ON CONFLICT (entity, batch_id) DO UPDATE SET run_id = EXCLUDED.run_id,
+                        processed_at = now()
+                    """,
+                    (entity, batch_id, run_id),
+                )
+
+    def fail_silver(self, run_id: str, error: str) -> None:
+        """Records a failed Silver run; its batches stay pending."""
+        with self._conn.transaction():
+            self._conn.execute(
+                "UPDATE silver_runs SET status = 'FAILED', finished_at = now(), error = %s WHERE run_id = %s",
+                (error[:2000], run_id),
+            )
+
     # ------------------------------------------------------------ DQ results
 
     def record_dq(

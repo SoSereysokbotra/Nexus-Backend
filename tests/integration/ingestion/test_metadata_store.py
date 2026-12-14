@@ -52,6 +52,8 @@ def source(connection: Connection):
     with connection.connect("app", autocommit=True) as conn:
         for table in ("batch_runs", "ingestion_watermarks", "dq_results"):
             conn.execute(f"DELETE FROM {table} WHERE source_system = %s", (name,))
+        for table in ("silver_batches", "silver_runs"):
+            conn.execute(f"DELETE FROM {table} WHERE entity = %s", (f"{name}.things",))
 
 
 @pytest.fixture
@@ -194,3 +196,64 @@ def test_the_read_only_role_cannot_write(reader, source):
             "VALUES (%s, 'things', now())",
             (source,),
         )
+
+
+# ---------------------------------------------------------------- Silver runs (§7.2, §7.3)
+
+
+def silver_run(reader: psycopg.Connection, run_id: str) -> tuple:
+    return reader.execute(
+        "SELECT status, source_batches, rows_upserted, rows_quarantined, error FROM silver_runs WHERE run_id = %s",
+        (run_id,),
+    ).fetchone()
+
+
+def two_committed_batches(store: MetadataStore, source: str) -> tuple[BatchSpec, BatchSpec]:
+    first, second = spec(source), spec(source, W1, W2)
+    commit(store, first)
+    commit(store, second)
+    return first, second
+
+
+def test_a_committed_silver_run_takes_its_batches_off_the_pending_list(store, reader, source):
+    first, second = two_committed_batches(store, source)
+    entity = f"{source}.things"
+    assert [b.batch_id for b in store.pending_batches(source, "things")] == [first.batch_id, second.batch_id]
+
+    store.start_silver("run-1", entity)
+    store.commit_silver("run-1", entity, batch_ids=[first.batch_id], rows_upserted=5, rows_quarantined=1)
+
+    assert silver_run(reader, "run-1") == ("COMMITTED", [first.batch_id], 5, 1, None)
+    assert [b.batch_id for b in store.pending_batches(source, "things")] == [second.batch_id]
+    assert len(store.committed_batches(source, "things")) == 2
+
+
+def test_a_failed_silver_run_leaves_its_batches_pending(store, reader, source):
+    first, _ = two_committed_batches(store, source)
+    entity = f"{source}.things"
+
+    store.start_silver("run-1", entity)
+    store.fail_silver("run-1", "MERGE failed")
+
+    assert silver_run(reader, "run-1")[0::4] == ("FAILED", "MERGE failed")
+    assert len(store.pending_batches(source, "things")) == 2
+    with pytest.raises(RuntimeError, match="not RUNNING"):
+        store.commit_silver("run-1", entity, batch_ids=[first.batch_id], rows_upserted=0, rows_quarantined=0)
+
+
+def test_a_full_rebuild_records_the_same_batches_again(store, reader, source):
+    first, second = two_committed_batches(store, source)
+    entity = f"{source}.things"
+    batch_ids = [first.batch_id, second.batch_id]
+    store.start_silver("run-1", entity)
+    store.commit_silver("run-1", entity, batch_ids=batch_ids, rows_upserted=5, rows_quarantined=0)
+
+    store.start_silver("run-2", entity, full_rebuild=True)
+    store.commit_silver("run-2", entity, batch_ids=batch_ids, rows_upserted=5, rows_quarantined=0)
+
+    rows = reader.execute(
+        "SELECT batch_id, run_id FROM silver_batches WHERE entity = %s ORDER BY batch_id", (entity,)
+    ).fetchall()
+    assert sorted(rows) == sorted((batch_id, "run-2") for batch_id in batch_ids)
+    assert silver_run(reader, "run-1")[0] == "COMMITTED"  # the earlier run keeps its record
+    assert store.pending_batches(source, "things") == []
