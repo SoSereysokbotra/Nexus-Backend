@@ -8,10 +8,9 @@ differs from the spec.
 | Page | Tables |
 |---|---|
 | [Silver](silver.md) | `silver.customers`, `silver.country_region`, `silver.policies`, `silver.payments`, `silver.claims`, `silver.claim_status_events`, `silver.quarantine_<entity>` |
-| [Gold](gold.md) | `gold.monthly_revenue_v2`, and the superseded `gold.monthly_revenue` (v1) |
+| [Gold](gold.md) | `gold.customer_360`, `gold.monthly_revenue_v2`, `gold.claims_analytics`, `gold.policy_performance`, `gold.payment_delinquency`, and the superseded `gold.monthly_revenue` (v1) |
 
-Not built yet, so not described here: `silver.policy_events` (M4), and the Gold datasets
-`customer_360`, `claims_analytics`, `policy_performance` and `payment_delinquency` (M3).
+Not built yet, so not described here: `silver.policy_events` (M4).
 
 ## Conventions (all layers)
 
