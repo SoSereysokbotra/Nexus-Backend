@@ -310,12 +310,12 @@ SPECS: dict[str, EntitySpec] = {
     ),
 }
 
-# The order `--tables all` builds in: a cross-system orphan rule (§8.3) reads another Silver
-# table, so that table has to be built first — customers before policies (POL-004), policies
-# before payments (PAY-004). claims refers to no Silver table, so it has no constraint.
+# The order `--tables all` builds in: a reference rule reads another Silver table, so that
+# table has to be built first — country_region before customers (CUS-004), customers before
+# policies (POL-004), policies before payments (PAY-004). claims refers to no Silver table.
 BUILD_ORDER: tuple[str, ...] = (
-    "customers",
     "country_region",
+    "customers",
     "policies",
     "payments",
     "claims",

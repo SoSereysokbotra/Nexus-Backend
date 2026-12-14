@@ -16,8 +16,9 @@ the newest version the lake has received (§7.1). It is built from Bronze by
    **newer** source version (`s._source_version > t._source_version`), so running the same
    batches again, in any order, gives the same table (§10.1).
 
-`--tables all` builds `customers`, `country_region`, `policies`, `payments`, `claims` in that order,
-because the orphan rules of `policies` and `payments` read the table built before them.
+`--tables all` builds `country_region`, `customers`, `policies`, `payments`, `claims` in that order,
+because the reference rules of `customers`, `policies` and `payments` read the table built
+before them.
 
 ## Columns every Silver table has
 
