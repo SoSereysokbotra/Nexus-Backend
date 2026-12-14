@@ -22,9 +22,12 @@ from pyspark.sql import SparkSession
 
 from ingestion.metadata.store import MetadataStore
 from processing.common import paths, tables
-from processing.gold import gate, monthly_revenue
+from processing.gold import gate, monthly_revenue, monthly_revenue_v2
 
-DATASETS: dict[str, ModuleType] = {"monthly_revenue": monthly_revenue}
+DATASETS: dict[str, ModuleType] = {
+    "monthly_revenue": monthly_revenue,
+    "monthly_revenue_v2": monthly_revenue_v2,
+}
 
 
 def share(value: str) -> float:

@@ -13,6 +13,11 @@ The rows are grouped by ``revenue_month`` (the first day of the UTC month) and t
 ``policy_type`` of the payment's policy. A payment whose policy is not in ``silver.policies``
 is an orphan (§8.3): it is excluded from the join, counted by PAY-004 in ``dq_results`` and
 reported by the job, never joined against a guessed type.
+
+Superseded by :mod:`processing.gold.monthly_revenue_v2`. Silver holds a payment's current
+status, so a refunded payment is not COMPLETED any more: it is already missing from
+``gross_revenue`` here, and ``refunds`` takes it off a second time. v1 stays published,
+unchanged, next to v2 (§7.4).
 """
 
 from __future__ import annotations
