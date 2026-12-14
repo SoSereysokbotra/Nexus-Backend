@@ -18,6 +18,9 @@ Nothing is written to Silver until step 6, and the Silver table gets one Iceberg
 quarantine table its own), so a reader never sees half a load. The rule counts of step 7 are
 computed before step 6: a rule that cannot run (a missing reference table) fails the run
 before anything is written.
+
+A derived column (a claim's ``closed_at``) is produced by the standardizer like any other
+column, so it is checked and loaded the same way (§7.1).
 """
 
 from __future__ import annotations
@@ -118,8 +121,16 @@ def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, ful
         summary.error_rate = round(engine.rejection_rate(summary.rows_quarantined, loaded), 6)
         counts = _dq_counts(checked, rules, spark)
 
-        spark.sql(tables.create_table_sql(spec.table, contract, location=spec.location, partition=spec.partition))
-        columns = tables.table_columns(contract)
+        spark.sql(
+            tables.create_table_sql(
+                spec.table,
+                contract,
+                location=spec.location,
+                partition=spec.partition,
+                extra_columns=spec.extra_columns,
+            )
+        )
+        columns = tables.table_columns(contract, spec.extra_columns)
         valid.select(*columns).createOrReplaceTempView("silver_source")
         spark.sql(tables.merge_sql(spec.table, "silver_source", key=contract.primary_key, columns=columns))
 
@@ -180,7 +191,10 @@ def _load_quarantine(spark: SparkSession, spec: EntitySpec, contract: Contract, 
         + f"\nLOCATION '{spec.quarantine_location}'"
         + "\nTBLPROPERTIES ('format-version' = '2')"
     )
-    source_columns = [column.name for column in contract.bronze_columns]
+    source_columns = list(contract.column_names)
+    if contract.is_document:
+        # The flattened columns are what DQ judged; the document is what the source sent (§8.4).
+        source_columns.append(contracts.RAW_DOCUMENT_COLUMN)
     (
         rejected.select(
             F.col("_record_id"),

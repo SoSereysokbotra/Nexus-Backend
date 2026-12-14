@@ -7,6 +7,10 @@ them (:mod:`processing.silver.loader`), so a new table is a few lines here plus 
 Standardization is what §7.1 asks for: trim strings, lower-case emails, upper-case enum codes,
 and cast to the contract's types. Bronze keeps the source's values; Silver is the layer that
 promises a shape.
+
+A document source is flattened here: the claims standardizer reads the claim out of Bronze's
+``_raw_document`` and returns one row per contract column, plus the derived ``closed_at`` and
+the parsed history the lifecycle rule (CLM-004) and the child table need.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from pyspark.sql import DataFrame
+from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
 from processing.common import paths
@@ -88,6 +92,75 @@ def payments(df: DataFrame) -> DataFrame:
     )
 
 
+# The claim document as Silver reads it out of _raw_document (§4.5). BSON values stay in their
+# extended-JSON wrappers inside the document (§5.1), so those field names carry a "$"; the array
+# element types are spelled out because from_json needs a schema.
+CLAIM_DOCUMENT = """
+struct<
+  customer_id: bigint,
+  policy_id: bigint,
+  claim_type: string,
+  incident_date: string,
+  filed_at: struct<`$date`: string>,
+  claim_amount: struct<`$numberDecimal`: string>,
+  approved_amount: struct<`$numberDecimal`: string>,
+  status: string,
+  status_history: array<struct<status: string, at: struct<`$date`: string>>>,
+  adjuster: struct<id: string, name: string>,
+  documents: array<struct<type: string, uri: string>>
+>
+"""
+# The statuses that take a claim out of the open set: its decision, or its payment (§4.7.1).
+CLOSED_STATUSES = ("APPROVED", "REJECTED", "PAID")
+
+
+def _claim_history_json(history: Column) -> Column:
+    """status_history as the contract's json column: ``[{status, at}]``, ``at`` in ISO 8601 UTC."""
+    events = F.transform(
+        history,
+        lambda event: F.struct(
+            F.upper(F.trim(event["status"])).alias("status"),
+            F.date_format(event["at"]["$date"].cast("timestamp"), "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").alias("at"),
+        ),
+    )
+    return F.coalesce(F.to_json(events), F.lit("[]"))
+
+
+def _closed_at(history: Column) -> Column:
+    """When the claim left the open set: the earliest APPROVED, REJECTED or PAID event (§7.1)."""
+    decided = F.filter(history, lambda event: F.upper(F.trim(event["status"])).isin(*CLOSED_STATUSES))
+    return F.array_min(F.transform(decided, lambda event: event["at"]["$date"].cast("timestamp")))
+
+
+def claims(df: DataFrame) -> DataFrame:
+    document = F.from_json(F.col("_raw_document"), CLAIM_DOCUMENT)
+    history = document["status_history"]
+    return df.select(
+        F.col("_id"),
+        F.trim("claim_id").alias("claim_id"),
+        document["customer_id"].cast("bigint").alias("customer_id"),
+        document["policy_id"].cast("bigint").alias("policy_id"),
+        F.upper(F.trim(document["claim_type"])).alias("claim_type"),
+        document["incident_date"].cast("date").alias("incident_date"),
+        document["filed_at"]["$date"].cast("timestamp").alias("filed_at"),
+        document["claim_amount"]["$numberDecimal"].cast("decimal(12,2)").alias("claim_amount"),
+        document["approved_amount"]["$numberDecimal"].cast("decimal(12,2)").alias("approved_amount"),
+        F.upper(F.trim(document["status"])).alias("status"),
+        _claim_history_json(history).alias("status_history"),
+        F.to_json(document["adjuster"]).alias("adjuster"),
+        F.coalesce(F.to_json(document["documents"]), F.lit("[]")).alias("documents"),
+        F.col("updated_at").cast("timestamp").alias("updated_at"),
+        _closed_at(history).alias("closed_at"),
+        # Check columns, not Silver columns: the lifecycle rule (CLM-004) reads the parsed
+        # history, and the child table is built from it (§7.1).
+        history.alias("__claim_history"),
+        *BRONZE_METADATA,
+        # The quarantine record keeps the original document (§8.4); the loader selects the
+        # table's own columns, so this reaches quarantine only.
+        "_raw_document",
+    )
+
+
 # The Bronze metadata a Silver row keeps for lineage: which record, batch and version it is.
 # Names, not `F.col(...)`: a Column needs a running SparkContext, and this module is imported
 # before the job starts its session.
@@ -110,6 +183,8 @@ class EntitySpec:
     partition: str | None = None
     # A column that says "this record was deleted at the source"; `_is_deleted` follows it.
     deleted_at: str | None = None
+    # Columns Silver derives that the contract does not have, as (name, Spark type).
+    extra_columns: tuple[tuple[str, str], ...] = ()
     notes: str = ""
 
     @property
@@ -161,6 +236,14 @@ SPECS: dict[str, EntitySpec] = {
         standardize=payments,
         partition="months(due_date)",
         notes="The highest-volume table; partitioned by billing month (§6.4).",
+    ),
+    "claims": EntitySpec(
+        contract="claims.claims",
+        table_name="claims",
+        standardize=claims,
+        partition="months(filed_at)",
+        extra_columns=(("closed_at", "timestamp"),),
+        notes="Flattened out of _raw_document; partitioned by filing month (§6.4, §7.1).",
     ),
 }
 
