@@ -1,0 +1,233 @@
+# gold.claims_analytics: physical plan, Spark 4.1.4 on the standalone cluster (2 cores, AQE on, 8 shuffle partitions)
+# Captured with processing/gold/explain.py on the Gold inputs of the 2026-12-11 seed.
+-- as of 2026-12-14, 304 rows
+-- Before execution
+
+== Physical Plan ==
+AdaptiveSparkPlan (12)
++- ObjectHashAggregate (11)
+   +- Exchange (10)
+      +- ObjectHashAggregate (9)
+         +- Project (8)
+            +- BroadcastHashJoin Inner BuildLeft (7)
+               :- BroadcastExchange (4)
+               :  +- Project (3)
+               :     +- Filter (2)
+               :        +- BatchScan lake.silver.claims (1)
+               +- Filter (6)
+                  +- BatchScan lake.silver.policies (5)
+
+
+(1) BatchScan lake.silver.claims
+Output [8]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, _is_deleted#618]
+IcebergScan(table=lake.silver.claims, schemaId=0, snapshotId=4214990197465871899, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(2) Filter
+Input [8]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, _is_deleted#618]
+Condition : ((isnotnull(_is_deleted#618) AND NOT _is_deleted#618) AND isnotnull(policy_id#602L))
+
+(3) Project
+Output [7]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613]
+Input [8]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, _is_deleted#618]
+
+(4) BroadcastExchange
+Input [7]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1885]
+
+(5) BatchScan lake.silver.policies
+Output [2]: [policy_id#624L, policy_type#627]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(6) Filter
+Input [2]: [policy_id#624L, policy_type#627]
+Condition : isnotnull(policy_id#624L)
+
+(7) BroadcastHashJoin
+Left keys [1]: [policy_id#602L]
+Right keys [1]: [policy_id#624L]
+Join type: Inner
+Join condition: None
+
+(8) Project
+Output [9]: [trunc(cast(filed_at#605 as date), month) AS filed_month#646, policy_type#627, claim_type#603, claim_amount#606, approved_amount#607, closed_at#613, cast(status#608 IN (APPROVED,PAID) as int) AS approved#647, cast(status#608 IN (APPROVED,PAID,REJECTED) as int) AS decided#648, CASE WHEN isnotnull(closed_at#613) THEN ((cast(closed_at#613 as double) - cast(filed_at#605 as double)) / 86400.0) END AS processing_days#649]
+Input [9]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, policy_id#624L, policy_type#627]
+
+(9) ObjectHashAggregate
+Input [9]: [filed_month#646, policy_type#627, claim_type#603, claim_amount#606, approved_amount#607, closed_at#613, approved#647, decided#648, processing_days#649]
+Keys [3]: [filed_month#646, policy_type#627, claim_type#603]
+Functions [9]: [partial_count(1), partial_sum(claim_amount#606), partial_sum(approved_amount#607), partial_sum(decided#648), partial_sum(approved#647), partial_avg(processing_days#649), partial_percentile(processing_days#649, 0.5, 1, 0, 0, false), partial_percentile(processing_days#649, 0.9, 1, 0, 0, false), partial_count(CASE WHEN isnull(closed_at#613) THEN 1 END)]
+Aggregate Attributes [12]: [count#714L, sum#715, isEmpty#716, sum#717, isEmpty#718, sum#719L, sum#720L, sum#721, count#722L, buf#723, buf#724, count#725L]
+Results [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+
+(10) Exchange
+Input [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+Arguments: hashpartitioning(filed_month#646, policy_type#627, claim_type#603, 8), ENSURE_REQUIREMENTS, [plan_id=1890]
+
+(11) ObjectHashAggregate
+Input [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+Keys [3]: [filed_month#646, policy_type#627, claim_type#603]
+Functions [9]: [count(1), sum(claim_amount#606), sum(approved_amount#607), sum(decided#648), sum(approved#647), avg(processing_days#649), percentile(processing_days#649, 0.5, 1, 0, 0, false), percentile(processing_days#649, 0.9, 1, 0, 0, false), count(CASE WHEN isnull(closed_at#613) THEN 1 END)]
+Aggregate Attributes [9]: [count(1)#667L, sum(claim_amount#606)#668, sum(approved_amount#607)#669, sum(decided#648)#670L, sum(approved#647)#671L, avg(processing_days#649)#673, percentile(processing_days#649, 0.5, 1, 0, 0, false)#674, percentile(processing_days#649, 0.9, 1, 0, 0, false)#675, count(CASE WHEN isnull(closed_at#613) THEN 1 END)#676L]
+Results [11]: [filed_month#646, policy_type#627, claim_type#603, count(1)#667L AS claim_count#650L, cast(sum(claim_amount#606)#668 as decimal(18,2)) AS total_claimed#651, cast(coalesce(sum(approved_amount#607)#669, 0.00) as decimal(18,2)) AS total_approved#652, CASE WHEN NOT (sum(decided#648)#670L = 0) THEN cast((cast(sum(approved#647)#671L as decimal(20,0)) / cast(sum(decided#648)#670L as decimal(20,0))) as decimal(10,4)) END AS approval_rate#653, cast(avg(processing_days#649)#673 as decimal(10,2)) AS avg_processing_days#654, cast(percentile(processing_days#649, 0.5, 1, 0, 0, false)#674 as decimal(10,2)) AS p50_processing_days#655, cast(percentile(processing_days#649, 0.9, 1, 0, 0, false)#675 as decimal(10,2)) AS p90_processing_days#656, count(CASE WHEN isnull(closed_at#613) THEN 1 END)#676L AS open_claims#657L]
+
+(12) AdaptiveSparkPlan
+Output [11]: [filed_month#646, policy_type#627, claim_type#603, claim_count#650L, total_claimed#651, total_approved#652, approval_rate#653, avg_processing_days#654, p50_processing_days#655, p90_processing_days#656, open_claims#657L]
+Arguments: isFinalPlan=false
+
+-- Final adaptive plan (after execution)
+
+== Physical Plan ==
+AdaptiveSparkPlan (27)
++- == Final Plan ==
+   ResultQueryStage (17)
+   +- ObjectHashAggregate (16)
+      +- AQEShuffleRead (15)
+         +- ShuffleQueryStage (14), Statistics(sizeInBytes=192.6 KiB, rowCount=486)
+            +- Exchange (13)
+               +- ObjectHashAggregate (12)
+                  +- * Project (11)
+                     +- * BroadcastHashJoin Inner BuildLeft (10)
+                        :- BroadcastQueryStage (6), Statistics(sizeInBytes=1088.0 KiB, rowCount=1.92E+3)
+                        :  +- BroadcastExchange (5)
+                        :     +- * Project (4)
+                        :        +- * Filter (3)
+                        :           +- * ColumnarToRow (2)
+                        :              +- BatchScan lake.silver.claims (1)
+                        +- * Filter (9)
+                           +- * ColumnarToRow (8)
+                              +- BatchScan lake.silver.policies (7)
++- == Initial Plan ==
+   ObjectHashAggregate (26)
+   +- Exchange (25)
+      +- ObjectHashAggregate (24)
+         +- Project (23)
+            +- BroadcastHashJoin Inner BuildLeft (22)
+               :- BroadcastExchange (20)
+               :  +- Project (19)
+               :     +- Filter (18)
+               :        +- BatchScan lake.silver.claims (1)
+               +- Filter (21)
+                  +- BatchScan lake.silver.policies (7)
+
+
+(1) BatchScan lake.silver.claims
+Output [8]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, _is_deleted#618]
+IcebergScan(table=lake.silver.claims, schemaId=0, snapshotId=4214990197465871899, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(2) ColumnarToRow [codegen id : 1]
+Input [8]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, _is_deleted#618]
+
+(3) Filter [codegen id : 1]
+Input [8]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, _is_deleted#618]
+Condition : ((isnotnull(_is_deleted#618) AND NOT _is_deleted#618) AND isnotnull(policy_id#602L))
+
+(4) Project [codegen id : 1]
+Output [7]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613]
+Input [8]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, _is_deleted#618]
+
+(5) BroadcastExchange
+Input [7]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1916]
+
+(6) BroadcastQueryStage
+Output [7]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613]
+Arguments: 0
+
+(7) BatchScan lake.silver.policies
+Output [2]: [policy_id#624L, policy_type#627]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(8) ColumnarToRow
+Input [2]: [policy_id#624L, policy_type#627]
+
+(9) Filter
+Input [2]: [policy_id#624L, policy_type#627]
+Condition : isnotnull(policy_id#624L)
+
+(10) BroadcastHashJoin [codegen id : 2]
+Left keys [1]: [policy_id#602L]
+Right keys [1]: [policy_id#624L]
+Join type: Inner
+Join condition: None
+
+(11) Project [codegen id : 2]
+Output [9]: [trunc(cast(filed_at#605 as date), month) AS filed_month#646, policy_type#627, claim_type#603, claim_amount#606, approved_amount#607, closed_at#613, cast(status#608 IN (APPROVED,PAID) as int) AS approved#647, cast(status#608 IN (APPROVED,PAID,REJECTED) as int) AS decided#648, CASE WHEN isnotnull(closed_at#613) THEN ((cast(closed_at#613 as double) - cast(filed_at#605 as double)) / 86400.0) END AS processing_days#649]
+Input [9]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, policy_id#624L, policy_type#627]
+
+(12) ObjectHashAggregate
+Input [9]: [filed_month#646, policy_type#627, claim_type#603, claim_amount#606, approved_amount#607, closed_at#613, approved#647, decided#648, processing_days#649]
+Keys [3]: [filed_month#646, policy_type#627, claim_type#603]
+Functions [9]: [partial_count(1), partial_sum(claim_amount#606), partial_sum(approved_amount#607), partial_sum(decided#648), partial_sum(approved#647), partial_avg(processing_days#649), partial_percentile(processing_days#649, 0.5, 1, 0, 0, false), partial_percentile(processing_days#649, 0.9, 1, 0, 0, false), partial_count(CASE WHEN isnull(closed_at#613) THEN 1 END)]
+Aggregate Attributes [12]: [count#714L, sum#715, isEmpty#716, sum#717, isEmpty#718, sum#719L, sum#720L, sum#721, count#722L, buf#723, buf#724, count#725L]
+Results [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+
+(13) Exchange
+Input [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+Arguments: hashpartitioning(filed_month#646, policy_type#627, claim_type#603, 8), ENSURE_REQUIREMENTS, [plan_id=1975]
+
+(14) ShuffleQueryStage
+Output [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+Arguments: 1
+
+(15) AQEShuffleRead
+Input [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+Arguments: coalesced
+
+(16) ObjectHashAggregate
+Input [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+Keys [3]: [filed_month#646, policy_type#627, claim_type#603]
+Functions [9]: [count(1), sum(claim_amount#606), sum(approved_amount#607), sum(decided#648), sum(approved#647), avg(processing_days#649), percentile(processing_days#649, 0.5, 1, 0, 0, false), percentile(processing_days#649, 0.9, 1, 0, 0, false), count(CASE WHEN isnull(closed_at#613) THEN 1 END)]
+Aggregate Attributes [9]: [count(1)#667L, sum(claim_amount#606)#668, sum(approved_amount#607)#669, sum(decided#648)#670L, sum(approved#647)#671L, avg(processing_days#649)#673, percentile(processing_days#649, 0.5, 1, 0, 0, false)#674, percentile(processing_days#649, 0.9, 1, 0, 0, false)#675, count(CASE WHEN isnull(closed_at#613) THEN 1 END)#676L]
+Results [11]: [filed_month#646, policy_type#627, claim_type#603, count(1)#667L AS claim_count#650L, cast(sum(claim_amount#606)#668 as decimal(18,2)) AS total_claimed#651, cast(coalesce(sum(approved_amount#607)#669, 0.00) as decimal(18,2)) AS total_approved#652, CASE WHEN NOT (sum(decided#648)#670L = 0) THEN cast((cast(sum(approved#647)#671L as decimal(20,0)) / cast(sum(decided#648)#670L as decimal(20,0))) as decimal(10,4)) END AS approval_rate#653, cast(avg(processing_days#649)#673 as decimal(10,2)) AS avg_processing_days#654, cast(percentile(processing_days#649, 0.5, 1, 0, 0, false)#674 as decimal(10,2)) AS p50_processing_days#655, cast(percentile(processing_days#649, 0.9, 1, 0, 0, false)#675 as decimal(10,2)) AS p90_processing_days#656, count(CASE WHEN isnull(closed_at#613) THEN 1 END)#676L AS open_claims#657L]
+
+(17) ResultQueryStage
+Output [11]: [filed_month#646, policy_type#627, claim_type#603, claim_count#650L, total_claimed#651, total_approved#652, approval_rate#653, avg_processing_days#654, p50_processing_days#655, p90_processing_days#656, open_claims#657L]
+Arguments: 2
+
+(18) Filter
+Input [8]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, _is_deleted#618]
+Condition : ((isnotnull(_is_deleted#618) AND NOT _is_deleted#618) AND isnotnull(policy_id#602L))
+
+(19) Project
+Output [7]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613]
+Input [8]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, _is_deleted#618]
+
+(20) BroadcastExchange
+Input [7]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1885]
+
+(21) Filter
+Input [2]: [policy_id#624L, policy_type#627]
+Condition : isnotnull(policy_id#624L)
+
+(22) BroadcastHashJoin
+Left keys [1]: [policy_id#602L]
+Right keys [1]: [policy_id#624L]
+Join type: Inner
+Join condition: None
+
+(23) Project
+Output [9]: [trunc(cast(filed_at#605 as date), month) AS filed_month#646, policy_type#627, claim_type#603, claim_amount#606, approved_amount#607, closed_at#613, cast(status#608 IN (APPROVED,PAID) as int) AS approved#647, cast(status#608 IN (APPROVED,PAID,REJECTED) as int) AS decided#648, CASE WHEN isnotnull(closed_at#613) THEN ((cast(closed_at#613 as double) - cast(filed_at#605 as double)) / 86400.0) END AS processing_days#649]
+Input [9]: [policy_id#602L, claim_type#603, filed_at#605, claim_amount#606, approved_amount#607, status#608, closed_at#613, policy_id#624L, policy_type#627]
+
+(24) ObjectHashAggregate
+Input [9]: [filed_month#646, policy_type#627, claim_type#603, claim_amount#606, approved_amount#607, closed_at#613, approved#647, decided#648, processing_days#649]
+Keys [3]: [filed_month#646, policy_type#627, claim_type#603]
+Functions [9]: [partial_count(1), partial_sum(claim_amount#606), partial_sum(approved_amount#607), partial_sum(decided#648), partial_sum(approved#647), partial_avg(processing_days#649), partial_percentile(processing_days#649, 0.5, 1, 0, 0, false), partial_percentile(processing_days#649, 0.9, 1, 0, 0, false), partial_count(CASE WHEN isnull(closed_at#613) THEN 1 END)]
+Aggregate Attributes [12]: [count#714L, sum#715, isEmpty#716, sum#717, isEmpty#718, sum#719L, sum#720L, sum#721, count#722L, buf#723, buf#724, count#725L]
+Results [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+
+(25) Exchange
+Input [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+Arguments: hashpartitioning(filed_month#646, policy_type#627, claim_type#603, 8), ENSURE_REQUIREMENTS, [plan_id=1890]
+
+(26) ObjectHashAggregate
+Input [15]: [filed_month#646, policy_type#627, claim_type#603, count#726L, sum#727, isEmpty#728, sum#729, isEmpty#730, sum#731L, sum#732L, sum#733, count#734L, buf#735, buf#736, count#737L]
+Keys [3]: [filed_month#646, policy_type#627, claim_type#603]
+Functions [9]: [count(1), sum(claim_amount#606), sum(approved_amount#607), sum(decided#648), sum(approved#647), avg(processing_days#649), percentile(processing_days#649, 0.5, 1, 0, 0, false), percentile(processing_days#649, 0.9, 1, 0, 0, false), count(CASE WHEN isnull(closed_at#613) THEN 1 END)]
+Aggregate Attributes [9]: [count(1)#667L, sum(claim_amount#606)#668, sum(approved_amount#607)#669, sum(decided#648)#670L, sum(approved#647)#671L, avg(processing_days#649)#673, percentile(processing_days#649, 0.5, 1, 0, 0, false)#674, percentile(processing_days#649, 0.9, 1, 0, 0, false)#675, count(CASE WHEN isnull(closed_at#613) THEN 1 END)#676L]
+Results [11]: [filed_month#646, policy_type#627, claim_type#603, count(1)#667L AS claim_count#650L, cast(sum(claim_amount#606)#668 as decimal(18,2)) AS total_claimed#651, cast(coalesce(sum(approved_amount#607)#669, 0.00) as decimal(18,2)) AS total_approved#652, CASE WHEN NOT (sum(decided#648)#670L = 0) THEN cast((cast(sum(approved#647)#671L as decimal(20,0)) / cast(sum(decided#648)#670L as decimal(20,0))) as decimal(10,4)) END AS approval_rate#653, cast(avg(processing_days#649)#673 as decimal(10,2)) AS avg_processing_days#654, cast(percentile(processing_days#649, 0.5, 1, 0, 0, false)#674 as decimal(10,2)) AS p50_processing_days#655, cast(percentile(processing_days#649, 0.9, 1, 0, 0, false)#675 as decimal(10,2)) AS p90_processing_days#656, count(CASE WHEN isnull(closed_at#613) THEN 1 END)#676L AS open_claims#657L]
+
+(27) AdaptiveSparkPlan
+Output [11]: [filed_month#646, policy_type#627, claim_type#603, claim_count#650L, total_claimed#651, total_approved#652, approval_rate#653, avg_processing_days#654, p50_processing_days#655, p90_processing_days#656, open_claims#657L]
+Arguments: isFinalPlan=true

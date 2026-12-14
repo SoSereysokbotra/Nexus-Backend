@@ -1,0 +1,1312 @@
+# gold.policy_performance: physical plan, Spark 4.1.4 on the standalone cluster (2 cores, AQE on, 8 shuffle partitions)
+# Captured with processing/gold/explain.py on the Gold inputs of the 2026-12-11 seed.
+-- as of 2026-12-14, 185 rows
+-- Before execution
+
+== Physical Plan ==
+AdaptiveSparkPlan (71)
++- Project (70)
+   +- Project (69)
+      +- SortMergeJoin LeftOuter (68)
+         :- Sort (45)
+         :  +- Exchange (44)
+         :     +- Project (43)
+         :        +- BroadcastHashJoin LeftOuter BuildRight (42)
+         :           :- Project (34)
+         :           :  +- BroadcastHashJoin LeftOuter BuildRight (33)
+         :           :     :- Project (25)
+         :           :     :  +- BroadcastHashJoin LeftOuter BuildRight (24)
+         :           :     :     :- BroadcastNestedLoopJoin Cross BuildLeft (10)
+         :           :     :     :  :- BroadcastExchange (3)
+         :           :     :     :  :  +- Generate (2)
+         :           :     :     :  :     +- Scan OneRowRelation (1)
+         :           :     :     :  +- HashAggregate (9)
+         :           :     :     :     +- Exchange (8)
+         :           :     :     :        +- HashAggregate (7)
+         :           :     :     :           +- Project (6)
+         :           :     :     :              +- Filter (5)
+         :           :     :     :                 +- BatchScan lake.silver.policies (4)
+         :           :     :     +- BroadcastExchange (23)
+         :           :     :        +- HashAggregate (22)
+         :           :     :           +- Exchange (21)
+         :           :     :              +- HashAggregate (20)
+         :           :     :                 +- Project (19)
+         :           :     :                    +- BroadcastNestedLoopJoin Inner BuildRight (18)
+         :           :     :                       :- Project (13)
+         :           :     :                       :  +- Filter (12)
+         :           :     :                       :     +- BatchScan lake.silver.policies (11)
+         :           :     :                       +- BroadcastExchange (17)
+         :           :     :                          +- Project (16)
+         :           :     :                             +- Generate (15)
+         :           :     :                                +- Scan OneRowRelation (14)
+         :           :     +- BroadcastExchange (32)
+         :           :        +- HashAggregate (31)
+         :           :           +- Exchange (30)
+         :           :              +- HashAggregate (29)
+         :           :                 +- Project (28)
+         :           :                    +- Filter (27)
+         :           :                       +- BatchScan lake.silver.policies (26)
+         :           +- BroadcastExchange (41)
+         :              +- HashAggregate (40)
+         :                 +- Exchange (39)
+         :                    +- HashAggregate (38)
+         :                       +- Project (37)
+         :                          +- Filter (36)
+         :                             +- BatchScan lake.silver.policies (35)
+         +- Sort (67)
+            +- HashAggregate (66)
+               +- Exchange (65)
+                  +- HashAggregate (64)
+                     +- Project (63)
+                        +- BroadcastHashJoin Inner BuildLeft (62)
+                           :- BroadcastExchange (59)
+                           :  +- Project (58)
+                           :     +- BroadcastHashJoin Inner BuildRight (57)
+                           :        :- Filter (52)
+                           :        :  +- HashAggregate (51)
+                           :        :     +- Exchange (50)
+                           :        :        +- HashAggregate (49)
+                           :        :           +- Project (48)
+                           :        :              +- Filter (47)
+                           :        :                 +- BatchScan lake.silver.claim_status_events (46)
+                           :        +- BroadcastExchange (56)
+                           :           +- Project (55)
+                           :              +- Filter (54)
+                           :                 +- BatchScan lake.silver.claims (53)
+                           +- Filter (61)
+                              +- BatchScan lake.silver.policies (60)
+
+
+(1) Scan OneRowRelation
+Output: []
+
+(2) Generate
+Input: []
+Arguments: explode(org.apache.spark.sql.catalyst.expressions.UnsafeArrayData@bd989b60), false, [month#828]
+
+(3) BroadcastExchange
+Input [1]: [month#828]
+Arguments: IdentityBroadcastMode, [plan_id=2539]
+
+(4) BatchScan lake.silver.policies
+Output [2]: [policy_type#774, _is_deleted#787]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), runtimeFilters=, groupedBy=)
+
+(5) Filter
+Input [2]: [policy_type#774, _is_deleted#787]
+Condition : (isnotnull(_is_deleted#787) AND NOT _is_deleted#787)
+
+(6) Project
+Output [1]: [policy_type#774]
+Input [2]: [policy_type#774, _is_deleted#787]
+
+(7) HashAggregate
+Input [1]: [policy_type#774]
+Keys [1]: [policy_type#774]
+Functions: []
+Aggregate Attributes: []
+Results [1]: [policy_type#774]
+
+(8) Exchange
+Input [1]: [policy_type#774]
+Arguments: hashpartitioning(policy_type#774, 8), ENSURE_REQUIREMENTS, [plan_id=2536]
+
+(9) HashAggregate
+Input [1]: [policy_type#774]
+Keys [1]: [policy_type#774]
+Functions: []
+Aggregate Attributes: []
+Results [1]: [policy_type#774]
+
+(10) BroadcastNestedLoopJoin
+Join type: Cross
+Join condition: None
+
+(11) BatchScan lake.silver.policies
+Output [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(12) Filter
+Input [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+Condition : ((((isnotnull(_is_deleted#996) AND NOT _is_deleted#996) AND isnotnull(policy_type#983)) AND CASE WHEN (NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) THEN isnotnull(start_date#986) ELSE false END) AND ((NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) <=> true))
+
+(13) Project
+Output [4]: [policy_type#983, CASE WHEN (NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) THEN start_date#986 END AS coverage_start#997, CASE WHEN (NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) THEN least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) END AS coverage_end#998, cast((premium_amount#984 * CASE WHEN (billing_frequency#985 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#985 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#985 = MONTHLY) THEN 12 END END END) as decimal(18,2)) AS annual#999]
+Input [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+
+(14) Scan OneRowRelation
+Output: []
+
+(15) Generate
+Input: []
+Arguments: explode(org.apache.spark.sql.catalyst.expressions.UnsafeArrayData@bd989b60), false, [month#1000]
+
+(16) Project
+Output [2]: [month#1000, last_day(month#1000) AS month_end#1001]
+Input [1]: [month#1000]
+
+(17) BroadcastExchange
+Input [2]: [month#1000, month_end#1001]
+Arguments: IdentityBroadcastMode, [plan_id=2541]
+
+(18) BroadcastNestedLoopJoin
+Join type: Inner
+Join condition: ((coverage_start#997 <= month_end#1001) AND (coverage_end#998 >= month#1000))
+
+(19) Project
+Output [4]: [policy_type#983, annual#999, month#1000, (datediff(least(coverage_end#998, month_end#1001), greatest(coverage_start#997, month#1000)) + 1) AS days#830]
+Input [6]: [policy_type#983, coverage_start#997, coverage_end#998, annual#999, month#1000, month_end#1001]
+
+(20) HashAggregate
+Input [4]: [policy_type#983, annual#999, month#1000, days#830]
+Keys [2]: [month#1000, policy_type#983]
+Functions [2]: [partial_count(1), partial_sum((annual#999 * cast(days#830 as decimal(10,0))))]
+Aggregate Attributes [3]: [count#1110L, sum#1111, isEmpty#1112]
+Results [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+
+(21) Exchange
+Input [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+Arguments: hashpartitioning(month#1000, policy_type#983, 8), ENSURE_REQUIREMENTS, [plan_id=2546]
+
+(22) HashAggregate
+Input [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+Keys [2]: [month#1000, policy_type#983]
+Functions [2]: [count(1), sum((annual#999 * cast(days#830 as decimal(10,0))))]
+Aggregate Attributes [2]: [count(1)#856L, sum((annual#999 * cast(days#830 as decimal(10,0))))#857]
+Results [4]: [month#1000, policy_type#983, count(1)#856L AS active_policies#831L, cast((sum((annual#999 * cast(days#830 as decimal(10,0))))#857 / 365) as decimal(18,2)) AS premium_earned#832]
+
+(23) BroadcastExchange
+Input [4]: [month#1000, policy_type#983, active_policies#831L, premium_earned#832]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, false], input[1, string, true]),false), [plan_id=2549]
+
+(24) BroadcastHashJoin
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#1000, policy_type#983]
+Join type: LeftOuter
+Join condition: None
+
+(25) Project
+Output [4]: [month#828, policy_type#774, active_policies#831L, premium_earned#832]
+Input [6]: [month#828, policy_type#774, month#1000, policy_type#983, active_policies#831L, premium_earned#832]
+
+(26) BatchScan lake.silver.policies
+Output [6]: [policy_type#1010, premium_amount#1011, billing_frequency#1012, start_date#1013, status#1015, _is_deleted#1023]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, status IS NOT NULL, NOT (_is_deleted = true), NOT (status = 'PENDING'), policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(27) Filter
+Input [6]: [policy_type#1010, premium_amount#1011, billing_frequency#1012, start_date#1013, status#1015, _is_deleted#1023]
+Condition : (((((isnotnull(_is_deleted#1023) AND isnotnull(status#1015)) AND NOT _is_deleted#1023) AND NOT (status#1015 = PENDING)) AND isnotnull(trunc(start_date#1013, month))) AND isnotnull(policy_type#1010))
+
+(28) Project
+Output [3]: [policy_type#1010, cast((premium_amount#1011 * CASE WHEN (billing_frequency#1012 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#1012 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#1012 = MONTHLY) THEN 12 END END END) as decimal(18,2)) AS annual#1026, trunc(start_date#1013, month) AS _groupingexpression#1078]
+Input [6]: [policy_type#1010, premium_amount#1011, billing_frequency#1012, start_date#1013, status#1015, _is_deleted#1023]
+
+(29) HashAggregate
+Input [3]: [policy_type#1010, annual#1026, _groupingexpression#1078]
+Keys [2]: [_groupingexpression#1078, policy_type#1010]
+Functions [2]: [partial_count(1), partial_sum(annual#1026)]
+Aggregate Attributes [3]: [count#1116L, sum#1117, isEmpty#1118]
+Results [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+
+(30) Exchange
+Input [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+Arguments: hashpartitioning(_groupingexpression#1078, policy_type#1010, 8), ENSURE_REQUIREMENTS, [plan_id=2552]
+
+(31) HashAggregate
+Input [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+Keys [2]: [_groupingexpression#1078, policy_type#1010]
+Functions [2]: [count(1), sum(annual#1026)]
+Aggregate Attributes [2]: [count(1)#881L, sum(annual#1026)#882]
+Results [4]: [_groupingexpression#1078 AS month#858, policy_type#1010, count(1)#881L AS new_policies#859L, cast(sum(annual#1026)#882 as decimal(18,2)) AS premium_written#860]
+
+(32) BroadcastExchange
+Input [4]: [month#858, policy_type#1010, new_policies#859L, premium_written#860]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, true], input[1, string, true]),false), [plan_id=2555]
+
+(33) BroadcastHashJoin
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#858, policy_type#1010]
+Join type: LeftOuter
+Join condition: None
+
+(34) Project
+Output [6]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860]
+Input [8]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, month#858, policy_type#1010, new_policies#859L, premium_written#860]
+
+(35) BatchScan lake.silver.policies
+Output [4]: [policy_type#1035, status#1040, updated_at#1042, _is_deleted#1048]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, status IS NOT NULL, NOT (_is_deleted = true), status = 'LAPSED', policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(36) Filter
+Input [4]: [policy_type#1035, status#1040, updated_at#1042, _is_deleted#1048]
+Condition : (((((isnotnull(_is_deleted#1048) AND isnotnull(status#1040)) AND NOT _is_deleted#1048) AND (status#1040 = LAPSED)) AND isnotnull(trunc(cast(updated_at#1042 as date), month))) AND isnotnull(policy_type#1035))
+
+(37) Project
+Output [2]: [policy_type#1035, trunc(cast(updated_at#1042 as date), month) AS _groupingexpression#1079]
+Input [4]: [policy_type#1035, status#1040, updated_at#1042, _is_deleted#1048]
+
+(38) HashAggregate
+Input [2]: [policy_type#1035, _groupingexpression#1079]
+Keys [2]: [_groupingexpression#1079, policy_type#1035]
+Functions [1]: [partial_count(1)]
+Aggregate Attributes [1]: [count#1122L]
+Results [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+
+(39) Exchange
+Input [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+Arguments: hashpartitioning(_groupingexpression#1079, policy_type#1035, 8), ENSURE_REQUIREMENTS, [plan_id=2558]
+
+(40) HashAggregate
+Input [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+Keys [2]: [_groupingexpression#1079, policy_type#1035]
+Functions [1]: [count(1)]
+Aggregate Attributes [1]: [count(1)#905L]
+Results [3]: [_groupingexpression#1079 AS month#883, policy_type#1035, count(1)#905L AS lapsed_policies#884L]
+
+(41) BroadcastExchange
+Input [3]: [month#883, policy_type#1035, lapsed_policies#884L]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, true], input[1, string, true]),false), [plan_id=2561]
+
+(42) BroadcastHashJoin
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#883, policy_type#1035]
+Join type: LeftOuter
+Join condition: None
+
+(43) Project
+Output [7]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L]
+Input [9]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, month#883, policy_type#1035, lapsed_policies#884L]
+
+(44) Exchange
+Input [7]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L]
+Arguments: hashpartitioning(month#828, policy_type#774, 8), ENSURE_REQUIREMENTS, [plan_id=2581]
+
+(45) Sort
+Input [7]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L]
+Arguments: [month#828 ASC NULLS FIRST, policy_type#774 ASC NULLS FIRST], false, 0
+
+(46) BatchScan lake.silver.claim_status_events
+Output [3]: [claim_id#953, status#955, changed_at#956]
+IcebergScan(table=lake.silver.claim_status_events, schemaId=0, snapshotId=8514502108382094687, branch=null, filters=status IS NOT NULL, status = 'PAID', claim_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(47) Filter
+Input [3]: [claim_id#953, status#955, changed_at#956]
+Condition : ((isnotnull(status#955) AND (status#955 = PAID)) AND isnotnull(claim_id#953))
+
+(48) Project
+Output [2]: [claim_id#953, changed_at#956]
+Input [3]: [claim_id#953, status#955, changed_at#956]
+
+(49) HashAggregate
+Input [2]: [claim_id#953, changed_at#956]
+Keys [1]: [claim_id#953]
+Functions [1]: [partial_min(changed_at#956)]
+Aggregate Attributes [1]: [min#1128]
+Results [2]: [claim_id#953, min#1129]
+
+(50) Exchange
+Input [2]: [claim_id#953, min#1129]
+Arguments: hashpartitioning(claim_id#953, 8), ENSURE_REQUIREMENTS, [plan_id=2564]
+
+(51) HashAggregate
+Input [2]: [claim_id#953, min#1129]
+Keys [1]: [claim_id#953]
+Functions [1]: [min(changed_at#956)]
+Aggregate Attributes [1]: [min(changed_at#956)#971]
+Results [2]: [claim_id#953, min(changed_at#956)#971 AS paid_at#964]
+
+(52) Filter
+Input [2]: [claim_id#953, paid_at#964]
+Condition : isnotnull(trunc(cast(paid_at#964 as date), month))
+
+(53) BatchScan lake.silver.claims
+Output [4]: [claim_id#907, policy_id#909L, approved_amount#914, _is_deleted#925]
+IcebergScan(table=lake.silver.claims, schemaId=0, snapshotId=4214990197465871899, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), claim_id IS NOT NULL, policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(54) Filter
+Input [4]: [claim_id#907, policy_id#909L, approved_amount#914, _is_deleted#925]
+Condition : (((isnotnull(_is_deleted#925) AND NOT _is_deleted#925) AND isnotnull(claim_id#907)) AND isnotnull(policy_id#909L))
+
+(55) Project
+Output [3]: [claim_id#907, policy_id#909L, approved_amount#914]
+Input [4]: [claim_id#907, policy_id#909L, approved_amount#914, _is_deleted#925]
+
+(56) BroadcastExchange
+Input [3]: [claim_id#907, policy_id#909L, approved_amount#914]
+Arguments: HashedRelationBroadcastMode(List(input[0, string, true]),false), [plan_id=2568]
+
+(57) BroadcastHashJoin
+Left keys [1]: [claim_id#953]
+Right keys [1]: [claim_id#907]
+Join type: Inner
+Join condition: None
+
+(58) Project
+Output [3]: [paid_at#964, policy_id#909L, approved_amount#914]
+Input [5]: [claim_id#953, paid_at#964, claim_id#907, policy_id#909L, approved_amount#914]
+
+(59) BroadcastExchange
+Input [3]: [paid_at#964, policy_id#909L, approved_amount#914]
+Arguments: HashedRelationBroadcastMode(List(input[1, bigint, true]),false), [plan_id=2572]
+
+(60) BatchScan lake.silver.policies
+Output [2]: [policy_id#931L, policy_type#934]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=policy_id IS NOT NULL, policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(61) Filter
+Input [2]: [policy_id#931L, policy_type#934]
+Condition : (isnotnull(policy_id#931L) AND isnotnull(policy_type#934))
+
+(62) BroadcastHashJoin
+Left keys [1]: [policy_id#909L]
+Right keys [1]: [policy_id#931L]
+Join type: Inner
+Join condition: None
+
+(63) Project
+Output [3]: [approved_amount#914, policy_type#934, trunc(cast(paid_at#964 as date), month) AS _groupingexpression#1080]
+Input [5]: [paid_at#964, policy_id#909L, approved_amount#914, policy_id#931L, policy_type#934]
+
+(64) HashAggregate
+Input [3]: [approved_amount#914, policy_type#934, _groupingexpression#1080]
+Keys [2]: [_groupingexpression#1080, policy_type#934]
+Functions [1]: [partial_sum(approved_amount#914)]
+Aggregate Attributes [2]: [sum#1124, isEmpty#1125]
+Results [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+
+(65) Exchange
+Input [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+Arguments: hashpartitioning(_groupingexpression#1080, policy_type#934, 8), ENSURE_REQUIREMENTS, [plan_id=2577]
+
+(66) HashAggregate
+Input [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+Keys [2]: [_groupingexpression#1080, policy_type#934]
+Functions [1]: [sum(approved_amount#914)]
+Aggregate Attributes [1]: [sum(approved_amount#914)#979]
+Results [3]: [_groupingexpression#1080 AS month#972, policy_type#934, cast(sum(approved_amount#914)#979 as decimal(18,2)) AS claims_paid#973]
+
+(67) Sort
+Input [3]: [month#972, policy_type#934, claims_paid#973]
+Arguments: [month#972 ASC NULLS FIRST, policy_type#934 ASC NULLS FIRST], false, 0
+
+(68) SortMergeJoin
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#972, policy_type#934]
+Join type: LeftOuter
+Join condition: None
+
+(69) Project
+Output [8]: [month#828, policy_type#774, coalesce(active_policies#831L, 0) AS active_policies#1057L, coalesce(new_policies#859L, 0) AS new_policies#1058L, coalesce(lapsed_policies#884L, 0) AS lapsed_policies#1059L, coalesce(premium_written#860, 0.00) AS premium_written#1060, coalesce(premium_earned#832, 0.00) AS premium_earned#1061, coalesce(claims_paid#973, 0.00) AS claims_paid#1062]
+Input [10]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L, month#972, policy_type#934, claims_paid#973]
+
+(70) Project
+Output [9]: [month#828, policy_type#774, active_policies#1057L, new_policies#1058L, lapsed_policies#1059L, premium_written#1060, premium_earned#1061, claims_paid#1062, CASE WHEN NOT (premium_earned#1061 = 0.00) THEN cast((claims_paid#1062 / premium_earned#1061) as decimal(10,4)) END AS loss_ratio#1063]
+Input [8]: [month#828, policy_type#774, active_policies#1057L, new_policies#1058L, lapsed_policies#1059L, premium_written#1060, premium_earned#1061, claims_paid#1062]
+
+(71) AdaptiveSparkPlan
+Output [9]: [month#828, policy_type#774, active_policies#1057L, new_policies#1058L, lapsed_policies#1059L, premium_written#1060, premium_earned#1061, claims_paid#1062, loss_ratio#1063]
+Arguments: isFinalPlan=false
+
+-- Final adaptive plan (after execution)
+
+== Physical Plan ==
+AdaptiveSparkPlan (160)
++- == Final Plan ==
+   ResultQueryStage (99)
+   +- * Project (98)
+      +- * Project (97)
+         +- * BroadcastHashJoin LeftOuter BuildRight (96)
+            :- * Project (63)
+            :  +- * BroadcastHashJoin LeftOuter BuildRight (62)
+            :     :- * Project (50)
+            :     :  +- * BroadcastHashJoin LeftOuter BuildRight (49)
+            :     :     :- * Project (37)
+            :     :     :  +- * BroadcastHashJoin LeftOuter BuildRight (36)
+            :     :     :     :- AQEShuffleRead (17)
+            :     :     :     :  +- ShuffleQueryStage (16), Statistics(sizeInBytes=5.8 KiB, rowCount=185)
+            :     :     :     :     +- Exchange (15)
+            :     :     :     :        +- * BroadcastNestedLoopJoin Cross BuildLeft (14)
+            :     :     :     :           :- BroadcastQueryStage (4), Statistics(sizeInBytes=592.0 B, rowCount=37)
+            :     :     :     :           :  +- BroadcastExchange (3)
+            :     :     :     :           :     +- * Generate (2)
+            :     :     :     :           :        +- * Scan OneRowRelation (1)
+            :     :     :     :           +- * HashAggregate (13)
+            :     :     :     :              +- AQEShuffleRead (12)
+            :     :     :     :                 +- ShuffleQueryStage (11), Statistics(sizeInBytes=240.0 B, rowCount=10)
+            :     :     :     :                    +- Exchange (10)
+            :     :     :     :                       +- * HashAggregate (9)
+            :     :     :     :                          +- * Project (8)
+            :     :     :     :                             +- * Filter (7)
+            :     :     :     :                                +- * ColumnarToRow (6)
+            :     :     :     :                                   +- BatchScan lake.silver.policies (5)
+            :     :     :     +- BroadcastQueryStage (35), Statistics(sizeInBytes=4.0 MiB, rowCount=185)
+            :     :     :        +- BroadcastExchange (34)
+            :     :     :           +- * HashAggregate (33)
+            :     :     :              +- AQEShuffleRead (32)
+            :     :     :                 +- ShuffleQueryStage (31), Statistics(sizeInBytes=26.0 KiB, rowCount=370)
+            :     :     :                    +- Exchange (30)
+            :     :     :                       +- * HashAggregate (29)
+            :     :     :                          +- * Project (28)
+            :     :     :                             +- * BroadcastNestedLoopJoin Inner BuildRight (27)
+            :     :     :                                :- * Project (21)
+            :     :     :                                :  +- * Filter (20)
+            :     :     :                                :     +- * ColumnarToRow (19)
+            :     :     :                                :        +- BatchScan lake.silver.policies (18)
+            :     :     :                                +- BroadcastQueryStage (26), Statistics(sizeInBytes=888.0 B, rowCount=37)
+            :     :     :                                   +- BroadcastExchange (25)
+            :     :     :                                      +- * Project (24)
+            :     :     :                                         +- * Generate (23)
+            :     :     :                                            +- * Scan OneRowRelation (22)
+            :     :     +- BroadcastQueryStage (48), Statistics(sizeInBytes=4.0 MiB, rowCount=185)
+            :     :        +- BroadcastExchange (47)
+            :     :           +- * HashAggregate (46)
+            :     :              +- AQEShuffleRead (45)
+            :     :                 +- ShuffleQueryStage (44), Statistics(sizeInBytes=26.0 KiB, rowCount=370)
+            :     :                    +- Exchange (43)
+            :     :                       +- * HashAggregate (42)
+            :     :                          +- * Project (41)
+            :     :                             +- * Filter (40)
+            :     :                                +- * ColumnarToRow (39)
+            :     :                                   +- BatchScan lake.silver.policies (38)
+            :     +- BroadcastQueryStage (61), Statistics(sizeInBytes=4.0 MiB, rowCount=87)
+            :        +- BroadcastExchange (60)
+            :           +- * HashAggregate (59)
+            :              +- AQEShuffleRead (58)
+            :                 +- ShuffleQueryStage (57), Statistics(sizeInBytes=4.3 KiB, rowCount=110)
+            :                    +- Exchange (56)
+            :                       +- * HashAggregate (55)
+            :                          +- * Project (54)
+            :                             +- * Filter (53)
+            :                                +- * ColumnarToRow (52)
+            :                                   +- BatchScan lake.silver.policies (51)
+            +- BroadcastQueryStage (95), Statistics(sizeInBytes=4.0 MiB, rowCount=137)
+               +- BroadcastExchange (94)
+                  +- * HashAggregate (93)
+                     +- AQEShuffleRead (92)
+                        +- ShuffleQueryStage (91), Statistics(sizeInBytes=8.6 KiB, rowCount=137)
+                           +- Exchange (90)
+                              +- * HashAggregate (89)
+                                 +- * Project (88)
+                                    +- * BroadcastHashJoin Inner BuildRight (87)
+                                       :- * Project (81)
+                                       :  +- * BroadcastHashJoin Inner BuildRight (80)
+                                       :     :- * Filter (73)
+                                       :     :  +- * HashAggregate (72)
+                                       :     :     +- AQEShuffleRead (71)
+                                       :     :        +- ShuffleQueryStage (70), Statistics(sizeInBytes=62.2 KiB, rowCount=1.59E+3)
+                                       :     :           +- Exchange (69)
+                                       :     :              +- * HashAggregate (68)
+                                       :     :                 +- * Project (67)
+                                       :     :                    +- * Filter (66)
+                                       :     :                       +- * ColumnarToRow (65)
+                                       :     :                          +- BatchScan lake.silver.claim_status_events (64)
+                                       :     +- BroadcastQueryStage (79), Statistics(sizeInBytes=4.1 MiB, rowCount=1.92E+3)
+                                       :        +- BroadcastExchange (78)
+                                       :           +- * Project (77)
+                                       :              +- * Filter (76)
+                                       :                 +- * ColumnarToRow (75)
+                                       :                    +- BatchScan lake.silver.claims (74)
+                                       +- BroadcastQueryStage (86), Statistics(sizeInBytes=1206.2 KiB, rowCount=2.33E+4)
+                                          +- BroadcastExchange (85)
+                                             +- * Filter (84)
+                                                +- * ColumnarToRow (83)
+                                                   +- BatchScan lake.silver.policies (82)
++- == Initial Plan ==
+   Project (159)
+   +- Project (158)
+      +- SortMergeJoin LeftOuter (157)
+         :- Sort (136)
+         :  +- Exchange (135)
+         :     +- Project (134)
+         :        +- BroadcastHashJoin LeftOuter BuildRight (133)
+         :           :- Project (126)
+         :           :  +- BroadcastHashJoin LeftOuter BuildRight (125)
+         :           :     :- Project (118)
+         :           :     :  +- BroadcastHashJoin LeftOuter BuildRight (117)
+         :           :     :     :- BroadcastNestedLoopJoin Cross BuildLeft (106)
+         :           :     :     :  :- BroadcastExchange (100)
+         :           :     :     :  :  +- Generate (2)
+         :           :     :     :  :     +- Scan OneRowRelation (1)
+         :           :     :     :  +- HashAggregate (105)
+         :           :     :     :     +- Exchange (104)
+         :           :     :     :        +- HashAggregate (103)
+         :           :     :     :           +- Project (102)
+         :           :     :     :              +- Filter (101)
+         :           :     :     :                 +- BatchScan lake.silver.policies (5)
+         :           :     :     +- BroadcastExchange (116)
+         :           :     :        +- HashAggregate (115)
+         :           :     :           +- Exchange (114)
+         :           :     :              +- HashAggregate (113)
+         :           :     :                 +- Project (112)
+         :           :     :                    +- BroadcastNestedLoopJoin Inner BuildRight (111)
+         :           :     :                       :- Project (109)
+         :           :     :                       :  +- Filter (108)
+         :           :     :                       :     +- BatchScan lake.silver.policies (107)
+         :           :     :                       +- BroadcastExchange (110)
+         :           :     :                          +- Project (24)
+         :           :     :                             +- Generate (23)
+         :           :     :                                +- Scan OneRowRelation (22)
+         :           :     +- BroadcastExchange (124)
+         :           :        +- HashAggregate (123)
+         :           :           +- Exchange (122)
+         :           :              +- HashAggregate (121)
+         :           :                 +- Project (120)
+         :           :                    +- Filter (119)
+         :           :                       +- BatchScan lake.silver.policies (38)
+         :           +- BroadcastExchange (132)
+         :              +- HashAggregate (131)
+         :                 +- Exchange (130)
+         :                    +- HashAggregate (129)
+         :                       +- Project (128)
+         :                          +- Filter (127)
+         :                             +- BatchScan lake.silver.policies (51)
+         +- Sort (156)
+            +- HashAggregate (155)
+               +- Exchange (154)
+                  +- HashAggregate (153)
+                     +- Project (152)
+                        +- BroadcastHashJoin Inner BuildLeft (151)
+                           :- BroadcastExchange (148)
+                           :  +- Project (147)
+                           :     +- BroadcastHashJoin Inner BuildRight (146)
+                           :        :- Filter (142)
+                           :        :  +- HashAggregate (141)
+                           :        :     +- Exchange (140)
+                           :        :        +- HashAggregate (139)
+                           :        :           +- Project (138)
+                           :        :              +- Filter (137)
+                           :        :                 +- BatchScan lake.silver.claim_status_events (64)
+                           :        +- BroadcastExchange (145)
+                           :           +- Project (144)
+                           :              +- Filter (143)
+                           :                 +- BatchScan lake.silver.claims (74)
+                           +- Filter (150)
+                              +- BatchScan lake.silver.policies (149)
+
+
+(1) Scan OneRowRelation [codegen id : 1]
+Output: []
+
+(2) Generate [codegen id : 1]
+Input: []
+Arguments: explode(org.apache.spark.sql.catalyst.expressions.UnsafeArrayData@bd989b60), false, [month#828]
+
+(3) BroadcastExchange
+Input [1]: [month#828]
+Arguments: IdentityBroadcastMode, [plan_id=2658]
+
+(4) BroadcastQueryStage
+Output [1]: [month#828]
+Arguments: 0
+
+(5) BatchScan lake.silver.policies
+Output [2]: [policy_type#774, _is_deleted#787]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), runtimeFilters=, groupedBy=)
+
+(6) ColumnarToRow [codegen id : 2]
+Input [2]: [policy_type#774, _is_deleted#787]
+
+(7) Filter [codegen id : 2]
+Input [2]: [policy_type#774, _is_deleted#787]
+Condition : (isnotnull(_is_deleted#787) AND NOT _is_deleted#787)
+
+(8) Project [codegen id : 2]
+Output [1]: [policy_type#774]
+Input [2]: [policy_type#774, _is_deleted#787]
+
+(9) HashAggregate [codegen id : 2]
+Input [1]: [policy_type#774]
+Keys [1]: [policy_type#774]
+Functions: []
+Aggregate Attributes: []
+Results [1]: [policy_type#774]
+
+(10) Exchange
+Input [1]: [policy_type#774]
+Arguments: hashpartitioning(policy_type#774, 8), ENSURE_REQUIREMENTS, [plan_id=2673]
+
+(11) ShuffleQueryStage
+Output [1]: [policy_type#774]
+Arguments: 1
+
+(12) AQEShuffleRead
+Input [1]: [policy_type#774]
+Arguments: coalesced
+
+(13) HashAggregate
+Input [1]: [policy_type#774]
+Keys [1]: [policy_type#774]
+Functions: []
+Aggregate Attributes: []
+Results [1]: [policy_type#774]
+
+(14) BroadcastNestedLoopJoin [codegen id : 10]
+Join type: Cross
+Join condition: None
+
+(15) Exchange
+Input [2]: [month#828, policy_type#774]
+Arguments: hashpartitioning(month#828, policy_type#774, 8), ENSURE_REQUIREMENTS, [plan_id=3407]
+
+(16) ShuffleQueryStage
+Output [2]: [month#828, policy_type#774]
+Arguments: 9
+
+(17) AQEShuffleRead
+Input [2]: [month#828, policy_type#774]
+Arguments: local
+
+(18) BatchScan lake.silver.policies
+Output [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(19) ColumnarToRow [codegen id : 9]
+Input [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+
+(20) Filter [codegen id : 9]
+Input [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+Condition : ((((isnotnull(_is_deleted#996) AND NOT _is_deleted#996) AND isnotnull(policy_type#983)) AND CASE WHEN (NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) THEN isnotnull(start_date#986) ELSE false END) AND ((NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) <=> true))
+
+(21) Project [codegen id : 9]
+Output [4]: [policy_type#983, CASE WHEN (NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) THEN start_date#986 END AS coverage_start#997, CASE WHEN (NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) THEN least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) END AS coverage_end#998, cast((premium_amount#984 * CASE WHEN (billing_frequency#985 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#985 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#985 = MONTHLY) THEN 12 END END END) as decimal(18,2)) AS annual#999]
+Input [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+
+(22) Scan OneRowRelation [codegen id : 3]
+Output: []
+
+(23) Generate [codegen id : 3]
+Input: []
+Arguments: explode(org.apache.spark.sql.catalyst.expressions.UnsafeArrayData@bd989b60), false, [month#1000]
+
+(24) Project [codegen id : 3]
+Output [2]: [month#1000, last_day(month#1000) AS month_end#1001]
+Input [1]: [month#1000]
+
+(25) BroadcastExchange
+Input [2]: [month#1000, month_end#1001]
+Arguments: IdentityBroadcastMode, [plan_id=2688]
+
+(26) BroadcastQueryStage
+Output [2]: [month#1000, month_end#1001]
+Arguments: 2
+
+(27) BroadcastNestedLoopJoin [codegen id : 9]
+Join type: Inner
+Join condition: ((coverage_start#997 <= month_end#1001) AND (coverage_end#998 >= month#1000))
+
+(28) Project [codegen id : 9]
+Output [4]: [policy_type#983, annual#999, month#1000, (datediff(least(coverage_end#998, month_end#1001), greatest(coverage_start#997, month#1000)) + 1) AS days#830]
+Input [6]: [policy_type#983, coverage_start#997, coverage_end#998, annual#999, month#1000, month_end#1001]
+
+(29) HashAggregate [codegen id : 9]
+Input [4]: [policy_type#983, annual#999, month#1000, days#830]
+Keys [2]: [month#1000, policy_type#983]
+Functions [2]: [partial_count(1), partial_sum((annual#999 * cast(days#830 as decimal(10,0))))]
+Aggregate Attributes [3]: [count#1110L, sum#1111, isEmpty#1112]
+Results [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+
+(30) Exchange
+Input [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+Arguments: hashpartitioning(month#1000, policy_type#983, 8), ENSURE_REQUIREMENTS, [plan_id=3180]
+
+(31) ShuffleQueryStage
+Output [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+Arguments: 8
+
+(32) AQEShuffleRead
+Input [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+Arguments: coalesced
+
+(33) HashAggregate [codegen id : 14]
+Input [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+Keys [2]: [month#1000, policy_type#983]
+Functions [2]: [count(1), sum((annual#999 * cast(days#830 as decimal(10,0))))]
+Aggregate Attributes [2]: [count(1)#856L, sum((annual#999 * cast(days#830 as decimal(10,0))))#857]
+Results [4]: [month#1000, policy_type#983, count(1)#856L AS active_policies#831L, cast((sum((annual#999 * cast(days#830 as decimal(10,0))))#857 / 365) as decimal(18,2)) AS premium_earned#832]
+
+(34) BroadcastExchange
+Input [4]: [month#1000, policy_type#983, active_policies#831L, premium_earned#832]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, false], input[1, string, true]),false), [plan_id=3893]
+
+(35) BroadcastQueryStage
+Output [4]: [month#1000, policy_type#983, active_policies#831L, premium_earned#832]
+Arguments: 13
+
+(36) BroadcastHashJoin [codegen id : 16]
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#1000, policy_type#983]
+Join type: LeftOuter
+Join condition: None
+
+(37) Project [codegen id : 16]
+Output [4]: [month#828, policy_type#774, active_policies#831L, premium_earned#832]
+Input [6]: [month#828, policy_type#774, month#1000, policy_type#983, active_policies#831L, premium_earned#832]
+
+(38) BatchScan lake.silver.policies
+Output [6]: [policy_type#1010, premium_amount#1011, billing_frequency#1012, start_date#1013, status#1015, _is_deleted#1023]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, status IS NOT NULL, NOT (_is_deleted = true), NOT (status = 'PENDING'), policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(39) ColumnarToRow [codegen id : 4]
+Input [6]: [policy_type#1010, premium_amount#1011, billing_frequency#1012, start_date#1013, status#1015, _is_deleted#1023]
+
+(40) Filter [codegen id : 4]
+Input [6]: [policy_type#1010, premium_amount#1011, billing_frequency#1012, start_date#1013, status#1015, _is_deleted#1023]
+Condition : (((((isnotnull(_is_deleted#1023) AND isnotnull(status#1015)) AND NOT _is_deleted#1023) AND NOT (status#1015 = PENDING)) AND isnotnull(trunc(start_date#1013, month))) AND isnotnull(policy_type#1010))
+
+(41) Project [codegen id : 4]
+Output [3]: [policy_type#1010, cast((premium_amount#1011 * CASE WHEN (billing_frequency#1012 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#1012 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#1012 = MONTHLY) THEN 12 END END END) as decimal(18,2)) AS annual#1026, trunc(start_date#1013, month) AS _groupingexpression#1078]
+Input [6]: [policy_type#1010, premium_amount#1011, billing_frequency#1012, start_date#1013, status#1015, _is_deleted#1023]
+
+(42) HashAggregate [codegen id : 4]
+Input [3]: [policy_type#1010, annual#1026, _groupingexpression#1078]
+Keys [2]: [_groupingexpression#1078, policy_type#1010]
+Functions [2]: [partial_count(1), partial_sum(annual#1026)]
+Aggregate Attributes [3]: [count#1116L, sum#1117, isEmpty#1118]
+Results [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+
+(43) Exchange
+Input [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+Arguments: hashpartitioning(_groupingexpression#1078, policy_type#1010, 8), ENSURE_REQUIREMENTS, [plan_id=2711]
+
+(44) ShuffleQueryStage
+Output [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+Arguments: 3
+
+(45) AQEShuffleRead
+Input [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+Arguments: coalesced
+
+(46) HashAggregate [codegen id : 12]
+Input [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+Keys [2]: [_groupingexpression#1078, policy_type#1010]
+Functions [2]: [count(1), sum(annual#1026)]
+Aggregate Attributes [2]: [count(1)#881L, sum(annual#1026)#882]
+Results [4]: [_groupingexpression#1078 AS month#858, policy_type#1010, count(1)#881L AS new_policies#859L, cast(sum(annual#1026)#882 as decimal(18,2)) AS premium_written#860]
+
+(47) BroadcastExchange
+Input [4]: [month#858, policy_type#1010, new_policies#859L, premium_written#860]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, true], input[1, string, true]),false), [plan_id=3694]
+
+(48) BroadcastQueryStage
+Output [4]: [month#858, policy_type#1010, new_policies#859L, premium_written#860]
+Arguments: 11
+
+(49) BroadcastHashJoin [codegen id : 16]
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#858, policy_type#1010]
+Join type: LeftOuter
+Join condition: None
+
+(50) Project [codegen id : 16]
+Output [6]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860]
+Input [8]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, month#858, policy_type#1010, new_policies#859L, premium_written#860]
+
+(51) BatchScan lake.silver.policies
+Output [4]: [policy_type#1035, status#1040, updated_at#1042, _is_deleted#1048]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, status IS NOT NULL, NOT (_is_deleted = true), status = 'LAPSED', policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(52) ColumnarToRow [codegen id : 5]
+Input [4]: [policy_type#1035, status#1040, updated_at#1042, _is_deleted#1048]
+
+(53) Filter [codegen id : 5]
+Input [4]: [policy_type#1035, status#1040, updated_at#1042, _is_deleted#1048]
+Condition : (((((isnotnull(_is_deleted#1048) AND isnotnull(status#1040)) AND NOT _is_deleted#1048) AND (status#1040 = LAPSED)) AND isnotnull(trunc(cast(updated_at#1042 as date), month))) AND isnotnull(policy_type#1035))
+
+(54) Project [codegen id : 5]
+Output [2]: [policy_type#1035, trunc(cast(updated_at#1042 as date), month) AS _groupingexpression#1079]
+Input [4]: [policy_type#1035, status#1040, updated_at#1042, _is_deleted#1048]
+
+(55) HashAggregate [codegen id : 5]
+Input [2]: [policy_type#1035, _groupingexpression#1079]
+Keys [2]: [_groupingexpression#1079, policy_type#1035]
+Functions [1]: [partial_count(1)]
+Aggregate Attributes [1]: [count#1122L]
+Results [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+
+(56) Exchange
+Input [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+Arguments: hashpartitioning(_groupingexpression#1079, policy_type#1035, 8), ENSURE_REQUIREMENTS, [plan_id=2738]
+
+(57) ShuffleQueryStage
+Output [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+Arguments: 4
+
+(58) AQEShuffleRead
+Input [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+Arguments: coalesced
+
+(59) HashAggregate [codegen id : 11]
+Input [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+Keys [2]: [_groupingexpression#1079, policy_type#1035]
+Functions [1]: [count(1)]
+Aggregate Attributes [1]: [count(1)#905L]
+Results [3]: [_groupingexpression#1079 AS month#883, policy_type#1035, count(1)#905L AS lapsed_policies#884L]
+
+(60) BroadcastExchange
+Input [3]: [month#883, policy_type#1035, lapsed_policies#884L]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, true], input[1, string, true]),false), [plan_id=3596]
+
+(61) BroadcastQueryStage
+Output [3]: [month#883, policy_type#1035, lapsed_policies#884L]
+Arguments: 10
+
+(62) BroadcastHashJoin [codegen id : 16]
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#883, policy_type#1035]
+Join type: LeftOuter
+Join condition: None
+
+(63) Project [codegen id : 16]
+Output [7]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L]
+Input [9]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, month#883, policy_type#1035, lapsed_policies#884L]
+
+(64) BatchScan lake.silver.claim_status_events
+Output [3]: [claim_id#953, status#955, changed_at#956]
+IcebergScan(table=lake.silver.claim_status_events, schemaId=0, snapshotId=8514502108382094687, branch=null, filters=status IS NOT NULL, status = 'PAID', claim_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(65) ColumnarToRow [codegen id : 6]
+Input [3]: [claim_id#953, status#955, changed_at#956]
+
+(66) Filter [codegen id : 6]
+Input [3]: [claim_id#953, status#955, changed_at#956]
+Condition : ((isnotnull(status#955) AND (status#955 = PAID)) AND isnotnull(claim_id#953))
+
+(67) Project [codegen id : 6]
+Output [2]: [claim_id#953, changed_at#956]
+Input [3]: [claim_id#953, status#955, changed_at#956]
+
+(68) HashAggregate [codegen id : 6]
+Input [2]: [claim_id#953, changed_at#956]
+Keys [1]: [claim_id#953]
+Functions [1]: [partial_min(changed_at#956)]
+Aggregate Attributes [1]: [min#1128]
+Results [2]: [claim_id#953, min#1129]
+
+(69) Exchange
+Input [2]: [claim_id#953, min#1129]
+Arguments: hashpartitioning(claim_id#953, 8), ENSURE_REQUIREMENTS, [plan_id=2799]
+
+(70) ShuffleQueryStage
+Output [2]: [claim_id#953, min#1129]
+Arguments: 5
+
+(71) AQEShuffleRead
+Input [2]: [claim_id#953, min#1129]
+Arguments: coalesced
+
+(72) HashAggregate [codegen id : 13]
+Input [2]: [claim_id#953, min#1129]
+Keys [1]: [claim_id#953]
+Functions [1]: [min(changed_at#956)]
+Aggregate Attributes [1]: [min(changed_at#956)#971]
+Results [2]: [claim_id#953, min(changed_at#956)#971 AS paid_at#964]
+
+(73) Filter [codegen id : 13]
+Input [2]: [claim_id#953, paid_at#964]
+Condition : isnotnull(trunc(cast(paid_at#964 as date), month))
+
+(74) BatchScan lake.silver.claims
+Output [4]: [claim_id#907, policy_id#909L, approved_amount#914, _is_deleted#925]
+IcebergScan(table=lake.silver.claims, schemaId=0, snapshotId=4214990197465871899, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), claim_id IS NOT NULL, policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(75) ColumnarToRow [codegen id : 7]
+Input [4]: [claim_id#907, policy_id#909L, approved_amount#914, _is_deleted#925]
+
+(76) Filter [codegen id : 7]
+Input [4]: [claim_id#907, policy_id#909L, approved_amount#914, _is_deleted#925]
+Condition : (((isnotnull(_is_deleted#925) AND NOT _is_deleted#925) AND isnotnull(claim_id#907)) AND isnotnull(policy_id#909L))
+
+(77) Project [codegen id : 7]
+Output [3]: [claim_id#907, policy_id#909L, approved_amount#914]
+Input [4]: [claim_id#907, policy_id#909L, approved_amount#914, _is_deleted#925]
+
+(78) BroadcastExchange
+Input [3]: [claim_id#907, policy_id#909L, approved_amount#914]
+Arguments: HashedRelationBroadcastMode(List(input[0, string, true]),false), [plan_id=2822]
+
+(79) BroadcastQueryStage
+Output [3]: [claim_id#907, policy_id#909L, approved_amount#914]
+Arguments: 6
+
+(80) BroadcastHashJoin [codegen id : 13]
+Left keys [1]: [claim_id#953]
+Right keys [1]: [claim_id#907]
+Join type: Inner
+Join condition: None
+
+(81) Project [codegen id : 13]
+Output [3]: [paid_at#964, policy_id#909L, approved_amount#914]
+Input [5]: [claim_id#953, paid_at#964, claim_id#907, policy_id#909L, approved_amount#914]
+
+(82) BatchScan lake.silver.policies
+Output [2]: [policy_id#931L, policy_type#934]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=policy_id IS NOT NULL, policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(83) ColumnarToRow [codegen id : 8]
+Input [2]: [policy_id#931L, policy_type#934]
+
+(84) Filter [codegen id : 8]
+Input [2]: [policy_id#931L, policy_type#934]
+Condition : (isnotnull(policy_id#931L) AND isnotnull(policy_type#934))
+
+(85) BroadcastExchange
+Input [2]: [policy_id#931L, policy_type#934]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, false]),false), [plan_id=3027]
+
+(86) BroadcastQueryStage
+Output [2]: [policy_id#931L, policy_type#934]
+Arguments: 7
+
+(87) BroadcastHashJoin [codegen id : 13]
+Left keys [1]: [policy_id#909L]
+Right keys [1]: [policy_id#931L]
+Join type: Inner
+Join condition: None
+
+(88) Project [codegen id : 13]
+Output [3]: [approved_amount#914, policy_type#934, trunc(cast(paid_at#964 as date), month) AS _groupingexpression#1080]
+Input [5]: [paid_at#964, policy_id#909L, approved_amount#914, policy_id#931L, policy_type#934]
+
+(89) HashAggregate [codegen id : 13]
+Input [3]: [approved_amount#914, policy_type#934, _groupingexpression#1080]
+Keys [2]: [_groupingexpression#1080, policy_type#934]
+Functions [1]: [partial_sum(approved_amount#914)]
+Aggregate Attributes [2]: [sum#1124, isEmpty#1125]
+Results [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+
+(90) Exchange
+Input [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+Arguments: hashpartitioning(_groupingexpression#1080, policy_type#934, 8), ENSURE_REQUIREMENTS, [plan_id=3806]
+
+(91) ShuffleQueryStage
+Output [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+Arguments: 12
+
+(92) AQEShuffleRead
+Input [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+Arguments: coalesced
+
+(93) HashAggregate [codegen id : 15]
+Input [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+Keys [2]: [_groupingexpression#1080, policy_type#934]
+Functions [1]: [sum(approved_amount#914)]
+Aggregate Attributes [1]: [sum(approved_amount#914)#979]
+Results [3]: [_groupingexpression#1080 AS month#972, policy_type#934, cast(sum(approved_amount#914)#979 as decimal(18,2)) AS claims_paid#973]
+
+(94) BroadcastExchange
+Input [3]: [month#972, policy_type#934, claims_paid#973]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, true], input[1, string, true]),false), [plan_id=4128]
+
+(95) BroadcastQueryStage
+Output [3]: [month#972, policy_type#934, claims_paid#973]
+Arguments: 14
+
+(96) BroadcastHashJoin [codegen id : 16]
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#972, policy_type#934]
+Join type: LeftOuter
+Join condition: None
+
+(97) Project [codegen id : 16]
+Output [8]: [month#828, policy_type#774, coalesce(active_policies#831L, 0) AS active_policies#1057L, coalesce(new_policies#859L, 0) AS new_policies#1058L, coalesce(lapsed_policies#884L, 0) AS lapsed_policies#1059L, coalesce(premium_written#860, 0.00) AS premium_written#1060, coalesce(premium_earned#832, 0.00) AS premium_earned#1061, coalesce(claims_paid#973, 0.00) AS claims_paid#1062]
+Input [10]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L, month#972, policy_type#934, claims_paid#973]
+
+(98) Project [codegen id : 16]
+Output [9]: [month#828, policy_type#774, active_policies#1057L, new_policies#1058L, lapsed_policies#1059L, premium_written#1060, premium_earned#1061, claims_paid#1062, CASE WHEN NOT (premium_earned#1061 = 0.00) THEN cast((claims_paid#1062 / premium_earned#1061) as decimal(10,4)) END AS loss_ratio#1063]
+Input [8]: [month#828, policy_type#774, active_policies#1057L, new_policies#1058L, lapsed_policies#1059L, premium_written#1060, premium_earned#1061, claims_paid#1062]
+
+(99) ResultQueryStage
+Output [9]: [month#828, policy_type#774, active_policies#1057L, new_policies#1058L, lapsed_policies#1059L, premium_written#1060, premium_earned#1061, claims_paid#1062, loss_ratio#1063]
+Arguments: 15
+
+(100) BroadcastExchange
+Input [1]: [month#828]
+Arguments: IdentityBroadcastMode, [plan_id=2539]
+
+(101) Filter
+Input [2]: [policy_type#774, _is_deleted#787]
+Condition : (isnotnull(_is_deleted#787) AND NOT _is_deleted#787)
+
+(102) Project
+Output [1]: [policy_type#774]
+Input [2]: [policy_type#774, _is_deleted#787]
+
+(103) HashAggregate
+Input [1]: [policy_type#774]
+Keys [1]: [policy_type#774]
+Functions: []
+Aggregate Attributes: []
+Results [1]: [policy_type#774]
+
+(104) Exchange
+Input [1]: [policy_type#774]
+Arguments: hashpartitioning(policy_type#774, 8), ENSURE_REQUIREMENTS, [plan_id=2536]
+
+(105) HashAggregate
+Input [1]: [policy_type#774]
+Keys [1]: [policy_type#774]
+Functions: []
+Aggregate Attributes: []
+Results [1]: [policy_type#774]
+
+(106) BroadcastNestedLoopJoin
+Join type: Cross
+Join condition: None
+
+(107) BatchScan lake.silver.policies
+Output [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(108) Filter
+Input [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+Condition : ((((isnotnull(_is_deleted#996) AND NOT _is_deleted#996) AND isnotnull(policy_type#983)) AND CASE WHEN (NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) THEN isnotnull(start_date#986) ELSE false END) AND ((NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) <=> true))
+
+(109) Project
+Output [4]: [policy_type#983, CASE WHEN (NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) THEN start_date#986 END AS coverage_start#997, CASE WHEN (NOT (status#988 = PENDING) AND (least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) >= start_date#986)) THEN least(CASE WHEN status#988 IN (LAPSED,CANCELLED) THEN least(end_date#987, date_sub(cast(updated_at#990 as date), 1)) ELSE end_date#987 END, 2026-12-14) END AS coverage_end#998, cast((premium_amount#984 * CASE WHEN (billing_frequency#985 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#985 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#985 = MONTHLY) THEN 12 END END END) as decimal(18,2)) AS annual#999]
+Input [8]: [policy_type#983, premium_amount#984, billing_frequency#985, start_date#986, end_date#987, status#988, updated_at#990, _is_deleted#996]
+
+(110) BroadcastExchange
+Input [2]: [month#1000, month_end#1001]
+Arguments: IdentityBroadcastMode, [plan_id=2541]
+
+(111) BroadcastNestedLoopJoin
+Join type: Inner
+Join condition: ((coverage_start#997 <= month_end#1001) AND (coverage_end#998 >= month#1000))
+
+(112) Project
+Output [4]: [policy_type#983, annual#999, month#1000, (datediff(least(coverage_end#998, month_end#1001), greatest(coverage_start#997, month#1000)) + 1) AS days#830]
+Input [6]: [policy_type#983, coverage_start#997, coverage_end#998, annual#999, month#1000, month_end#1001]
+
+(113) HashAggregate
+Input [4]: [policy_type#983, annual#999, month#1000, days#830]
+Keys [2]: [month#1000, policy_type#983]
+Functions [2]: [partial_count(1), partial_sum((annual#999 * cast(days#830 as decimal(10,0))))]
+Aggregate Attributes [3]: [count#1110L, sum#1111, isEmpty#1112]
+Results [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+
+(114) Exchange
+Input [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+Arguments: hashpartitioning(month#1000, policy_type#983, 8), ENSURE_REQUIREMENTS, [plan_id=2546]
+
+(115) HashAggregate
+Input [5]: [month#1000, policy_type#983, count#1113L, sum#1114, isEmpty#1115]
+Keys [2]: [month#1000, policy_type#983]
+Functions [2]: [count(1), sum((annual#999 * cast(days#830 as decimal(10,0))))]
+Aggregate Attributes [2]: [count(1)#856L, sum((annual#999 * cast(days#830 as decimal(10,0))))#857]
+Results [4]: [month#1000, policy_type#983, count(1)#856L AS active_policies#831L, cast((sum((annual#999 * cast(days#830 as decimal(10,0))))#857 / 365) as decimal(18,2)) AS premium_earned#832]
+
+(116) BroadcastExchange
+Input [4]: [month#1000, policy_type#983, active_policies#831L, premium_earned#832]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, false], input[1, string, true]),false), [plan_id=2549]
+
+(117) BroadcastHashJoin
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#1000, policy_type#983]
+Join type: LeftOuter
+Join condition: None
+
+(118) Project
+Output [4]: [month#828, policy_type#774, active_policies#831L, premium_earned#832]
+Input [6]: [month#828, policy_type#774, month#1000, policy_type#983, active_policies#831L, premium_earned#832]
+
+(119) Filter
+Input [6]: [policy_type#1010, premium_amount#1011, billing_frequency#1012, start_date#1013, status#1015, _is_deleted#1023]
+Condition : (((((isnotnull(_is_deleted#1023) AND isnotnull(status#1015)) AND NOT _is_deleted#1023) AND NOT (status#1015 = PENDING)) AND isnotnull(trunc(start_date#1013, month))) AND isnotnull(policy_type#1010))
+
+(120) Project
+Output [3]: [policy_type#1010, cast((premium_amount#1011 * CASE WHEN (billing_frequency#1012 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#1012 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#1012 = MONTHLY) THEN 12 END END END) as decimal(18,2)) AS annual#1026, trunc(start_date#1013, month) AS _groupingexpression#1078]
+Input [6]: [policy_type#1010, premium_amount#1011, billing_frequency#1012, start_date#1013, status#1015, _is_deleted#1023]
+
+(121) HashAggregate
+Input [3]: [policy_type#1010, annual#1026, _groupingexpression#1078]
+Keys [2]: [_groupingexpression#1078, policy_type#1010]
+Functions [2]: [partial_count(1), partial_sum(annual#1026)]
+Aggregate Attributes [3]: [count#1116L, sum#1117, isEmpty#1118]
+Results [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+
+(122) Exchange
+Input [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+Arguments: hashpartitioning(_groupingexpression#1078, policy_type#1010, 8), ENSURE_REQUIREMENTS, [plan_id=2552]
+
+(123) HashAggregate
+Input [5]: [_groupingexpression#1078, policy_type#1010, count#1119L, sum#1120, isEmpty#1121]
+Keys [2]: [_groupingexpression#1078, policy_type#1010]
+Functions [2]: [count(1), sum(annual#1026)]
+Aggregate Attributes [2]: [count(1)#881L, sum(annual#1026)#882]
+Results [4]: [_groupingexpression#1078 AS month#858, policy_type#1010, count(1)#881L AS new_policies#859L, cast(sum(annual#1026)#882 as decimal(18,2)) AS premium_written#860]
+
+(124) BroadcastExchange
+Input [4]: [month#858, policy_type#1010, new_policies#859L, premium_written#860]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, true], input[1, string, true]),false), [plan_id=2555]
+
+(125) BroadcastHashJoin
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#858, policy_type#1010]
+Join type: LeftOuter
+Join condition: None
+
+(126) Project
+Output [6]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860]
+Input [8]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, month#858, policy_type#1010, new_policies#859L, premium_written#860]
+
+(127) Filter
+Input [4]: [policy_type#1035, status#1040, updated_at#1042, _is_deleted#1048]
+Condition : (((((isnotnull(_is_deleted#1048) AND isnotnull(status#1040)) AND NOT _is_deleted#1048) AND (status#1040 = LAPSED)) AND isnotnull(trunc(cast(updated_at#1042 as date), month))) AND isnotnull(policy_type#1035))
+
+(128) Project
+Output [2]: [policy_type#1035, trunc(cast(updated_at#1042 as date), month) AS _groupingexpression#1079]
+Input [4]: [policy_type#1035, status#1040, updated_at#1042, _is_deleted#1048]
+
+(129) HashAggregate
+Input [2]: [policy_type#1035, _groupingexpression#1079]
+Keys [2]: [_groupingexpression#1079, policy_type#1035]
+Functions [1]: [partial_count(1)]
+Aggregate Attributes [1]: [count#1122L]
+Results [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+
+(130) Exchange
+Input [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+Arguments: hashpartitioning(_groupingexpression#1079, policy_type#1035, 8), ENSURE_REQUIREMENTS, [plan_id=2558]
+
+(131) HashAggregate
+Input [3]: [_groupingexpression#1079, policy_type#1035, count#1123L]
+Keys [2]: [_groupingexpression#1079, policy_type#1035]
+Functions [1]: [count(1)]
+Aggregate Attributes [1]: [count(1)#905L]
+Results [3]: [_groupingexpression#1079 AS month#883, policy_type#1035, count(1)#905L AS lapsed_policies#884L]
+
+(132) BroadcastExchange
+Input [3]: [month#883, policy_type#1035, lapsed_policies#884L]
+Arguments: HashedRelationBroadcastMode(List(input[0, date, true], input[1, string, true]),false), [plan_id=2561]
+
+(133) BroadcastHashJoin
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#883, policy_type#1035]
+Join type: LeftOuter
+Join condition: None
+
+(134) Project
+Output [7]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L]
+Input [9]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, month#883, policy_type#1035, lapsed_policies#884L]
+
+(135) Exchange
+Input [7]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L]
+Arguments: hashpartitioning(month#828, policy_type#774, 8), ENSURE_REQUIREMENTS, [plan_id=2581]
+
+(136) Sort
+Input [7]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L]
+Arguments: [month#828 ASC NULLS FIRST, policy_type#774 ASC NULLS FIRST], false, 0
+
+(137) Filter
+Input [3]: [claim_id#953, status#955, changed_at#956]
+Condition : ((isnotnull(status#955) AND (status#955 = PAID)) AND isnotnull(claim_id#953))
+
+(138) Project
+Output [2]: [claim_id#953, changed_at#956]
+Input [3]: [claim_id#953, status#955, changed_at#956]
+
+(139) HashAggregate
+Input [2]: [claim_id#953, changed_at#956]
+Keys [1]: [claim_id#953]
+Functions [1]: [partial_min(changed_at#956)]
+Aggregate Attributes [1]: [min#1128]
+Results [2]: [claim_id#953, min#1129]
+
+(140) Exchange
+Input [2]: [claim_id#953, min#1129]
+Arguments: hashpartitioning(claim_id#953, 8), ENSURE_REQUIREMENTS, [plan_id=2564]
+
+(141) HashAggregate
+Input [2]: [claim_id#953, min#1129]
+Keys [1]: [claim_id#953]
+Functions [1]: [min(changed_at#956)]
+Aggregate Attributes [1]: [min(changed_at#956)#971]
+Results [2]: [claim_id#953, min(changed_at#956)#971 AS paid_at#964]
+
+(142) Filter
+Input [2]: [claim_id#953, paid_at#964]
+Condition : isnotnull(trunc(cast(paid_at#964 as date), month))
+
+(143) Filter
+Input [4]: [claim_id#907, policy_id#909L, approved_amount#914, _is_deleted#925]
+Condition : (((isnotnull(_is_deleted#925) AND NOT _is_deleted#925) AND isnotnull(claim_id#907)) AND isnotnull(policy_id#909L))
+
+(144) Project
+Output [3]: [claim_id#907, policy_id#909L, approved_amount#914]
+Input [4]: [claim_id#907, policy_id#909L, approved_amount#914, _is_deleted#925]
+
+(145) BroadcastExchange
+Input [3]: [claim_id#907, policy_id#909L, approved_amount#914]
+Arguments: HashedRelationBroadcastMode(List(input[0, string, true]),false), [plan_id=2568]
+
+(146) BroadcastHashJoin
+Left keys [1]: [claim_id#953]
+Right keys [1]: [claim_id#907]
+Join type: Inner
+Join condition: None
+
+(147) Project
+Output [3]: [paid_at#964, policy_id#909L, approved_amount#914]
+Input [5]: [claim_id#953, paid_at#964, claim_id#907, policy_id#909L, approved_amount#914]
+
+(148) BroadcastExchange
+Input [3]: [paid_at#964, policy_id#909L, approved_amount#914]
+Arguments: HashedRelationBroadcastMode(List(input[1, bigint, true]),false), [plan_id=2572]
+
+(149) BatchScan lake.silver.policies
+Output [2]: [policy_id#931L, policy_type#934]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=policy_id IS NOT NULL, policy_type IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(150) Filter
+Input [2]: [policy_id#931L, policy_type#934]
+Condition : (isnotnull(policy_id#931L) AND isnotnull(policy_type#934))
+
+(151) BroadcastHashJoin
+Left keys [1]: [policy_id#909L]
+Right keys [1]: [policy_id#931L]
+Join type: Inner
+Join condition: None
+
+(152) Project
+Output [3]: [approved_amount#914, policy_type#934, trunc(cast(paid_at#964 as date), month) AS _groupingexpression#1080]
+Input [5]: [paid_at#964, policy_id#909L, approved_amount#914, policy_id#931L, policy_type#934]
+
+(153) HashAggregate
+Input [3]: [approved_amount#914, policy_type#934, _groupingexpression#1080]
+Keys [2]: [_groupingexpression#1080, policy_type#934]
+Functions [1]: [partial_sum(approved_amount#914)]
+Aggregate Attributes [2]: [sum#1124, isEmpty#1125]
+Results [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+
+(154) Exchange
+Input [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+Arguments: hashpartitioning(_groupingexpression#1080, policy_type#934, 8), ENSURE_REQUIREMENTS, [plan_id=2577]
+
+(155) HashAggregate
+Input [4]: [_groupingexpression#1080, policy_type#934, sum#1126, isEmpty#1127]
+Keys [2]: [_groupingexpression#1080, policy_type#934]
+Functions [1]: [sum(approved_amount#914)]
+Aggregate Attributes [1]: [sum(approved_amount#914)#979]
+Results [3]: [_groupingexpression#1080 AS month#972, policy_type#934, cast(sum(approved_amount#914)#979 as decimal(18,2)) AS claims_paid#973]
+
+(156) Sort
+Input [3]: [month#972, policy_type#934, claims_paid#973]
+Arguments: [month#972 ASC NULLS FIRST, policy_type#934 ASC NULLS FIRST], false, 0
+
+(157) SortMergeJoin
+Left keys [2]: [month#828, policy_type#774]
+Right keys [2]: [month#972, policy_type#934]
+Join type: LeftOuter
+Join condition: None
+
+(158) Project
+Output [8]: [month#828, policy_type#774, coalesce(active_policies#831L, 0) AS active_policies#1057L, coalesce(new_policies#859L, 0) AS new_policies#1058L, coalesce(lapsed_policies#884L, 0) AS lapsed_policies#1059L, coalesce(premium_written#860, 0.00) AS premium_written#1060, coalesce(premium_earned#832, 0.00) AS premium_earned#1061, coalesce(claims_paid#973, 0.00) AS claims_paid#1062]
+Input [10]: [month#828, policy_type#774, active_policies#831L, premium_earned#832, new_policies#859L, premium_written#860, lapsed_policies#884L, month#972, policy_type#934, claims_paid#973]
+
+(159) Project
+Output [9]: [month#828, policy_type#774, active_policies#1057L, new_policies#1058L, lapsed_policies#1059L, premium_written#1060, premium_earned#1061, claims_paid#1062, CASE WHEN NOT (premium_earned#1061 = 0.00) THEN cast((claims_paid#1062 / premium_earned#1061) as decimal(10,4)) END AS loss_ratio#1063]
+Input [8]: [month#828, policy_type#774, active_policies#1057L, new_policies#1058L, lapsed_policies#1059L, premium_written#1060, premium_earned#1061, claims_paid#1062]
+
+(160) AdaptiveSparkPlan
+Output [9]: [month#828, policy_type#774, active_policies#1057L, new_policies#1058L, lapsed_policies#1059L, premium_written#1060, premium_earned#1061, claims_paid#1062, loss_ratio#1063]
+Arguments: isFinalPlan=true

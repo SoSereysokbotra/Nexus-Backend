@@ -1,0 +1,233 @@
+# gold.monthly_revenue_v2: physical plan, Spark 4.1.4 on the standalone cluster (2 cores, AQE on, 8 shuffle partitions)
+# Captured with processing/gold/explain.py on the Gold inputs of the 2026-12-11 seed.
+-- as of 2026-12-14, 185 rows
+-- Before execution
+
+== Physical Plan ==
+AdaptiveSparkPlan (12)
++- Project (11)
+   +- HashAggregate (10)
+      +- Exchange (9)
+         +- HashAggregate (8)
+            +- Project (7)
+               +- BroadcastHashJoin Inner BuildRight (6)
+                  :- Filter (2)
+                  :  +- BatchScan lake.silver.payments (1)
+                  +- BroadcastExchange (5)
+                     +- Filter (4)
+                        +- BatchScan lake.silver.policies (3)
+
+
+(1) BatchScan lake.silver.payments
+Output [4]: [policy_id#163L, amount#165, payment_date#168, status#170]
+IcebergScan(table=lake.silver.payments, schemaId=0, snapshotId=6509945397414233911, branch=null, filters=status IN ('COMPLETED', 'REFUNDED'), policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(2) Filter
+Input [4]: [policy_id#163L, amount#165, payment_date#168, status#170]
+Condition : (status#170 IN (COMPLETED,REFUNDED) AND isnotnull(policy_id#163L))
+
+(3) BatchScan lake.silver.policies
+Output [2]: [policy_id#178L, policy_type#181]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(4) Filter
+Input [2]: [policy_id#178L, policy_type#181]
+Condition : isnotnull(policy_id#178L)
+
+(5) BroadcastExchange
+Input [2]: [policy_id#178L, policy_type#181]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, false]),false), [plan_id=683]
+
+(6) BroadcastHashJoin
+Left keys [1]: [policy_id#163L]
+Right keys [1]: [policy_id#178L]
+Join type: Inner
+Join condition: None
+
+(7) Project
+Output [4]: [cast(date_trunc(month, payment_date#168, Some(UTC)) as date) AS revenue_month#205, policy_type#181, amount#165, (status#170 = REFUNDED) AS refunded#206]
+Input [6]: [policy_id#163L, amount#165, payment_date#168, status#170, policy_id#178L, policy_type#181]
+
+(8) HashAggregate
+Input [4]: [revenue_month#205, policy_type#181, amount#165, refunded#206]
+Keys [2]: [revenue_month#205, policy_type#181]
+Functions [3]: [partial_count(1), partial_sum(amount#165), partial_sum(CASE WHEN refunded#206 THEN amount#165 END)]
+Aggregate Attributes [5]: [count#246L, sum#247, isEmpty#248, sum#249, isEmpty#250]
+Results [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+
+(9) Exchange
+Input [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+Arguments: hashpartitioning(revenue_month#205, policy_type#181, 8), ENSURE_REQUIREMENTS, [plan_id=688]
+
+(10) HashAggregate
+Input [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+Keys [2]: [revenue_month#205, policy_type#181]
+Functions [3]: [count(1), sum(amount#165), sum(CASE WHEN refunded#206 THEN amount#165 END)]
+Aggregate Attributes [3]: [count(1)#214L, sum(amount#165)#215, sum(CASE WHEN refunded#206 THEN amount#165 END)#216]
+Results [5]: [revenue_month#205, policy_type#181, count(1)#214L AS completed_payment_count#207L, cast(sum(amount#165)#215 as decimal(18,2)) AS gross_revenue#208, cast(coalesce(sum(CASE WHEN refunded#206 THEN amount#165 END)#216, 0.00) as decimal(18,2)) AS refunds#209]
+
+(11) Project
+Output [6]: [revenue_month#205, policy_type#181, completed_payment_count#207L, gross_revenue#208, refunds#209, cast((gross_revenue#208 - refunds#209) as decimal(18,2)) AS net_revenue#217]
+Input [5]: [revenue_month#205, policy_type#181, completed_payment_count#207L, gross_revenue#208, refunds#209]
+
+(12) AdaptiveSparkPlan
+Output [6]: [revenue_month#205, policy_type#181, completed_payment_count#207L, gross_revenue#208, refunds#209, net_revenue#217]
+Arguments: isFinalPlan=false
+
+-- Final adaptive plan (after execution)
+
+== Physical Plan ==
+AdaptiveSparkPlan (27)
++- == Final Plan ==
+   ResultQueryStage (17)
+   +- * Project (16)
+      +- * HashAggregate (15)
+         +- AQEShuffleRead (14)
+            +- ShuffleQueryStage (13), Statistics(sizeInBytes=57.1 KiB, rowCount=562)
+               +- Exchange (12)
+                  +- * HashAggregate (11)
+                     +- * Project (10)
+                        +- * BroadcastHashJoin Inner BuildRight (9)
+                           :- * Filter (3)
+                           :  +- * ColumnarToRow (2)
+                           :     +- BatchScan lake.silver.payments (1)
+                           +- BroadcastQueryStage (8), Statistics(sizeInBytes=1206.2 KiB, rowCount=2.33E+4)
+                              +- BroadcastExchange (7)
+                                 +- * Filter (6)
+                                    +- * ColumnarToRow (5)
+                                       +- BatchScan lake.silver.policies (4)
++- == Initial Plan ==
+   Project (26)
+   +- HashAggregate (25)
+      +- Exchange (24)
+         +- HashAggregate (23)
+            +- Project (22)
+               +- BroadcastHashJoin Inner BuildRight (21)
+                  :- Filter (18)
+                  :  +- BatchScan lake.silver.payments (1)
+                  +- BroadcastExchange (20)
+                     +- Filter (19)
+                        +- BatchScan lake.silver.policies (4)
+
+
+(1) BatchScan lake.silver.payments
+Output [4]: [policy_id#163L, amount#165, payment_date#168, status#170]
+IcebergScan(table=lake.silver.payments, schemaId=0, snapshotId=6509945397414233911, branch=null, filters=status IN ('COMPLETED', 'REFUNDED'), policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(2) ColumnarToRow [codegen id : 2]
+Input [4]: [policy_id#163L, amount#165, payment_date#168, status#170]
+
+(3) Filter [codegen id : 2]
+Input [4]: [policy_id#163L, amount#165, payment_date#168, status#170]
+Condition : (status#170 IN (COMPLETED,REFUNDED) AND isnotnull(policy_id#163L))
+
+(4) BatchScan lake.silver.policies
+Output [2]: [policy_id#178L, policy_type#181]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=policy_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(5) ColumnarToRow [codegen id : 1]
+Input [2]: [policy_id#178L, policy_type#181]
+
+(6) Filter [codegen id : 1]
+Input [2]: [policy_id#178L, policy_type#181]
+Condition : isnotnull(policy_id#178L)
+
+(7) BroadcastExchange
+Input [2]: [policy_id#178L, policy_type#181]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, false]),false), [plan_id=711]
+
+(8) BroadcastQueryStage
+Output [2]: [policy_id#178L, policy_type#181]
+Arguments: 0
+
+(9) BroadcastHashJoin [codegen id : 2]
+Left keys [1]: [policy_id#163L]
+Right keys [1]: [policy_id#178L]
+Join type: Inner
+Join condition: None
+
+(10) Project [codegen id : 2]
+Output [4]: [cast(date_trunc(month, payment_date#168, Some(UTC)) as date) AS revenue_month#205, policy_type#181, amount#165, (status#170 = REFUNDED) AS refunded#206]
+Input [6]: [policy_id#163L, amount#165, payment_date#168, status#170, policy_id#178L, policy_type#181]
+
+(11) HashAggregate [codegen id : 2]
+Input [4]: [revenue_month#205, policy_type#181, amount#165, refunded#206]
+Keys [2]: [revenue_month#205, policy_type#181]
+Functions [3]: [partial_count(1), partial_sum(amount#165), partial_sum(CASE WHEN refunded#206 THEN amount#165 END)]
+Aggregate Attributes [5]: [count#246L, sum#247, isEmpty#248, sum#249, isEmpty#250]
+Results [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+
+(12) Exchange
+Input [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+Arguments: hashpartitioning(revenue_month#205, policy_type#181, 8), ENSURE_REQUIREMENTS, [plan_id=774]
+
+(13) ShuffleQueryStage
+Output [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+Arguments: 1
+
+(14) AQEShuffleRead
+Input [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+Arguments: coalesced
+
+(15) HashAggregate [codegen id : 3]
+Input [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+Keys [2]: [revenue_month#205, policy_type#181]
+Functions [3]: [count(1), sum(amount#165), sum(CASE WHEN refunded#206 THEN amount#165 END)]
+Aggregate Attributes [3]: [count(1)#214L, sum(amount#165)#215, sum(CASE WHEN refunded#206 THEN amount#165 END)#216]
+Results [5]: [revenue_month#205, policy_type#181, count(1)#214L AS completed_payment_count#207L, cast(sum(amount#165)#215 as decimal(18,2)) AS gross_revenue#208, cast(coalesce(sum(CASE WHEN refunded#206 THEN amount#165 END)#216, 0.00) as decimal(18,2)) AS refunds#209]
+
+(16) Project [codegen id : 3]
+Output [6]: [revenue_month#205, policy_type#181, completed_payment_count#207L, gross_revenue#208, refunds#209, cast((gross_revenue#208 - refunds#209) as decimal(18,2)) AS net_revenue#217]
+Input [5]: [revenue_month#205, policy_type#181, completed_payment_count#207L, gross_revenue#208, refunds#209]
+
+(17) ResultQueryStage
+Output [6]: [revenue_month#205, policy_type#181, completed_payment_count#207L, gross_revenue#208, refunds#209, net_revenue#217]
+Arguments: 2
+
+(18) Filter
+Input [4]: [policy_id#163L, amount#165, payment_date#168, status#170]
+Condition : (status#170 IN (COMPLETED,REFUNDED) AND isnotnull(policy_id#163L))
+
+(19) Filter
+Input [2]: [policy_id#178L, policy_type#181]
+Condition : isnotnull(policy_id#178L)
+
+(20) BroadcastExchange
+Input [2]: [policy_id#178L, policy_type#181]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, false]),false), [plan_id=683]
+
+(21) BroadcastHashJoin
+Left keys [1]: [policy_id#163L]
+Right keys [1]: [policy_id#178L]
+Join type: Inner
+Join condition: None
+
+(22) Project
+Output [4]: [cast(date_trunc(month, payment_date#168, Some(UTC)) as date) AS revenue_month#205, policy_type#181, amount#165, (status#170 = REFUNDED) AS refunded#206]
+Input [6]: [policy_id#163L, amount#165, payment_date#168, status#170, policy_id#178L, policy_type#181]
+
+(23) HashAggregate
+Input [4]: [revenue_month#205, policy_type#181, amount#165, refunded#206]
+Keys [2]: [revenue_month#205, policy_type#181]
+Functions [3]: [partial_count(1), partial_sum(amount#165), partial_sum(CASE WHEN refunded#206 THEN amount#165 END)]
+Aggregate Attributes [5]: [count#246L, sum#247, isEmpty#248, sum#249, isEmpty#250]
+Results [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+
+(24) Exchange
+Input [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+Arguments: hashpartitioning(revenue_month#205, policy_type#181, 8), ENSURE_REQUIREMENTS, [plan_id=688]
+
+(25) HashAggregate
+Input [7]: [revenue_month#205, policy_type#181, count#251L, sum#252, isEmpty#253, sum#254, isEmpty#255]
+Keys [2]: [revenue_month#205, policy_type#181]
+Functions [3]: [count(1), sum(amount#165), sum(CASE WHEN refunded#206 THEN amount#165 END)]
+Aggregate Attributes [3]: [count(1)#214L, sum(amount#165)#215, sum(CASE WHEN refunded#206 THEN amount#165 END)#216]
+Results [5]: [revenue_month#205, policy_type#181, count(1)#214L AS completed_payment_count#207L, cast(sum(amount#165)#215 as decimal(18,2)) AS gross_revenue#208, cast(coalesce(sum(CASE WHEN refunded#206 THEN amount#165 END)#216, 0.00) as decimal(18,2)) AS refunds#209]
+
+(26) Project
+Output [6]: [revenue_month#205, policy_type#181, completed_payment_count#207L, gross_revenue#208, refunds#209, cast((gross_revenue#208 - refunds#209) as decimal(18,2)) AS net_revenue#217]
+Input [5]: [revenue_month#205, policy_type#181, completed_payment_count#207L, gross_revenue#208, refunds#209]
+
+(27) AdaptiveSparkPlan
+Output [6]: [revenue_month#205, policy_type#181, completed_payment_count#207L, gross_revenue#208, refunds#209, net_revenue#217]
+Arguments: isFinalPlan=true

@@ -1,0 +1,60 @@
+# gold.payment_delinquency: physical plan, Spark 4.1.4 on the standalone cluster (2 cores, AQE on, 8 shuffle partitions)
+# Captured with processing/gold/explain.py on the Gold inputs of the 2026-12-11 seed.
+-- as of 2026-12-14, 937 rows
+-- Before execution
+
+== Physical Plan ==
+* Project (5)
++- * Project (4)
+   +- * Filter (3)
+      +- * ColumnarToRow (2)
+         +- BatchScan lake.silver.payments (1)
+
+
+(1) BatchScan lake.silver.payments
+Output [7]: [payment_id#1174L, policy_id#1175L, customer_id#1176L, amount#1177, due_date#1179, status#1182, _is_deleted#1189]
+IcebergScan(table=lake.silver.payments, schemaId=0, snapshotId=6509945397414233911, branch=null, filters=_is_deleted IS NOT NULL, due_date IS NOT NULL, NOT (_is_deleted = true), status IN ('PENDING', 'FAILED'), due_date < 20801, runtimeFilters=, groupedBy=)
+
+(2) ColumnarToRow [codegen id : 1]
+Input [7]: [payment_id#1174L, policy_id#1175L, customer_id#1176L, amount#1177, due_date#1179, status#1182, _is_deleted#1189]
+
+(3) Filter [codegen id : 1]
+Input [7]: [payment_id#1174L, policy_id#1175L, customer_id#1176L, amount#1177, due_date#1179, status#1182, _is_deleted#1189]
+Condition : (((isnotnull(_is_deleted#1189) AND NOT _is_deleted#1189) AND status#1182 IN (PENDING,FAILED)) AND (due_date#1179 < 2026-12-14))
+
+(4) Project [codegen id : 1]
+Output [5]: [customer_id#1176L, policy_id#1175L, payment_id#1174L, cast(amount#1177 as decimal(18,2)) AS amount#1196, datediff(2026-12-14, due_date#1179) AS days_overdue#1197]
+Input [7]: [payment_id#1174L, policy_id#1175L, customer_id#1176L, amount#1177, due_date#1179, status#1182, _is_deleted#1189]
+
+(5) Project [codegen id : 1]
+Output [7]: [2026-12-14 AS as_of_date#1195, customer_id#1176L, policy_id#1175L, payment_id#1174L, amount#1196, days_overdue#1197, CASE WHEN (days_overdue#1197 <= 30) THEN 1-30 WHEN (days_overdue#1197 <= 60) THEN 31-60 WHEN (days_overdue#1197 <= 90) THEN 61-90 ELSE 90+ END AS aging_bucket#1198]
+Input [5]: [customer_id#1176L, policy_id#1175L, payment_id#1174L, amount#1196, days_overdue#1197]
+
+-- Final adaptive plan (after execution)
+
+== Physical Plan ==
+* Project (5)
++- * Project (4)
+   +- * Filter (3)
+      +- * ColumnarToRow (2)
+         +- BatchScan lake.silver.payments (1)
+
+
+(1) BatchScan lake.silver.payments
+Output [7]: [payment_id#1174L, policy_id#1175L, customer_id#1176L, amount#1177, due_date#1179, status#1182, _is_deleted#1189]
+IcebergScan(table=lake.silver.payments, schemaId=0, snapshotId=6509945397414233911, branch=null, filters=_is_deleted IS NOT NULL, due_date IS NOT NULL, NOT (_is_deleted = true), status IN ('PENDING', 'FAILED'), due_date < 20801, runtimeFilters=, groupedBy=)
+
+(2) ColumnarToRow [codegen id : 1]
+Input [7]: [payment_id#1174L, policy_id#1175L, customer_id#1176L, amount#1177, due_date#1179, status#1182, _is_deleted#1189]
+
+(3) Filter [codegen id : 1]
+Input [7]: [payment_id#1174L, policy_id#1175L, customer_id#1176L, amount#1177, due_date#1179, status#1182, _is_deleted#1189]
+Condition : (((isnotnull(_is_deleted#1189) AND NOT _is_deleted#1189) AND status#1182 IN (PENDING,FAILED)) AND (due_date#1179 < 2026-12-14))
+
+(4) Project [codegen id : 1]
+Output [5]: [customer_id#1176L, policy_id#1175L, payment_id#1174L, cast(amount#1177 as decimal(18,2)) AS amount#1196, datediff(2026-12-14, due_date#1179) AS days_overdue#1197]
+Input [7]: [payment_id#1174L, policy_id#1175L, customer_id#1176L, amount#1177, due_date#1179, status#1182, _is_deleted#1189]
+
+(5) Project [codegen id : 1]
+Output [7]: [2026-12-14 AS as_of_date#1195, customer_id#1176L, policy_id#1175L, payment_id#1174L, amount#1196, days_overdue#1197, CASE WHEN (days_overdue#1197 <= 30) THEN 1-30 WHEN (days_overdue#1197 <= 60) THEN 31-60 WHEN (days_overdue#1197 <= 90) THEN 61-90 ELSE 90+ END AS aging_bucket#1198]
+Input [5]: [customer_id#1176L, policy_id#1175L, payment_id#1174L, amount#1196, days_overdue#1197]

@@ -1,0 +1,697 @@
+# gold.customer_360: physical plan, Spark 4.1.4 on the standalone cluster (2 cores, AQE on, 8 shuffle partitions)
+# Captured with processing/gold/explain.py on the Gold inputs of the 2026-12-11 seed.
+-- as of 2026-12-14, 9870 rows
+-- Before execution
+
+== Physical Plan ==
+AdaptiveSparkPlan (37)
++- Project (36)
+   +- BroadcastHashJoin LeftOuter BuildRight (35)
+      :- Project (27)
+      :  +- BroadcastHashJoin LeftOuter BuildRight (26)
+      :     :- Project (18)
+      :     :  +- BroadcastHashJoin LeftOuter BuildRight (17)
+      :     :     :- Project (9)
+      :     :     :  +- BroadcastHashJoin LeftOuter BuildRight (8)
+      :     :     :     :- Project (3)
+      :     :     :     :  +- Filter (2)
+      :     :     :     :     +- BatchScan lake.silver.customers (1)
+      :     :     :     +- BroadcastExchange (7)
+      :     :     :        +- Project (6)
+      :     :     :           +- Filter (5)
+      :     :     :              +- BatchScan lake.silver.country_region (4)
+      :     :     +- BroadcastExchange (16)
+      :     :        +- HashAggregate (15)
+      :     :           +- Exchange (14)
+      :     :              +- HashAggregate (13)
+      :     :                 +- Project (12)
+      :     :                    +- Filter (11)
+      :     :                       +- BatchScan lake.silver.policies (10)
+      :     +- BroadcastExchange (25)
+      :        +- HashAggregate (24)
+      :           +- Exchange (23)
+      :              +- HashAggregate (22)
+      :                 +- Project (21)
+      :                    +- Filter (20)
+      :                       +- BatchScan lake.silver.payments (19)
+      +- BroadcastExchange (34)
+         +- HashAggregate (33)
+            +- Exchange (32)
+               +- HashAggregate (31)
+                  +- Project (30)
+                     +- Filter (29)
+                        +- BatchScan lake.silver.claims (28)
+
+
+(1) BatchScan lake.silver.customers
+Output [6]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, _is_deleted#285]
+IcebergScan(table=lake.silver.customers, schemaId=0, snapshotId=266508442338120431, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), runtimeFilters=, groupedBy=)
+
+(2) Filter
+Input [6]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, _is_deleted#285]
+Condition : (isnotnull(_is_deleted#285) AND NOT _is_deleted#285)
+
+(3) Project
+Output [5]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276]
+Input [6]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, _is_deleted#285]
+
+(4) BatchScan lake.silver.country_region
+Output [3]: [country_code#291, region#293, _is_deleted#299]
+IcebergScan(table=lake.silver.country_region, schemaId=0, snapshotId=2035190390503314732, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), country_code IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(5) Filter
+Input [3]: [country_code#291, region#293, _is_deleted#299]
+Condition : ((isnotnull(_is_deleted#299) AND NOT _is_deleted#299) AND isnotnull(country_code#291))
+
+(6) Project
+Output [2]: [country_code#291, region#293]
+Input [3]: [country_code#291, region#293, _is_deleted#299]
+
+(7) BroadcastExchange
+Input [2]: [country_code#291, region#293]
+Arguments: HashedRelationBroadcastMode(List(input[0, string, true]),false), [plan_id=1172]
+
+(8) BroadcastHashJoin
+Left keys [1]: [country_code#276]
+Right keys [1]: [country_code#291]
+Join type: LeftOuter
+Join condition: None
+
+(9) Project
+Output [6]: [country_code#276, customer_id#268L, first_name#269, last_name#270, email#271, region#293]
+Input [7]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, country_code#291, region#293]
+
+(10) BatchScan lake.silver.policies
+Output [7]: [customer_id#307L, premium_amount#309, billing_frequency#310, start_date#311, end_date#312, status#313, _is_deleted#321]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, status IS NOT NULL, start_date IS NOT NULL, end_date IS NOT NULL, NOT (_is_deleted = true), status = 'ACTIVE', start_date <= 20801, end_date >= 20801, customer_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(11) Filter
+Input [7]: [customer_id#307L, premium_amount#309, billing_frequency#310, start_date#311, end_date#312, status#313, _is_deleted#321]
+Condition : ((((((((isnotnull(_is_deleted#321) AND isnotnull(status#313)) AND isnotnull(start_date#311)) AND isnotnull(end_date#312)) AND NOT _is_deleted#321) AND (status#313 = ACTIVE)) AND (start_date#311 <= 2026-12-14)) AND (2026-12-14 <= end_date#312)) AND isnotnull(customer_id#307L))
+
+(12) Project
+Output [3]: [customer_id#307L, premium_amount#309, billing_frequency#310]
+Input [7]: [customer_id#307L, premium_amount#309, billing_frequency#310, start_date#311, end_date#312, status#313, _is_deleted#321]
+
+(13) HashAggregate
+Input [3]: [customer_id#307L, premium_amount#309, billing_frequency#310]
+Keys [1]: [customer_id#307L]
+Functions [2]: [partial_count(1), partial_sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))]
+Aggregate Attributes [3]: [count#529L, sum#530, isEmpty#531]
+Results [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+
+(14) Exchange
+Input [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+Arguments: hashpartitioning(customer_id#307L, 8), ENSURE_REQUIREMENTS, [plan_id=1175]
+
+(15) HashAggregate
+Input [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+Keys [1]: [customer_id#307L]
+Functions [2]: [count(1), sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))]
+Aggregate Attributes [2]: [count(1)#392L, sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))#393]
+Results [3]: [customer_id#307L, count(1)#392L AS active_policy_count#373L, cast(sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))#393 as decimal(18,2)) AS total_annual_premium#374]
+
+(16) BroadcastExchange
+Input [3]: [customer_id#307L, active_policy_count#373L, total_annual_premium#374]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1178]
+
+(17) BroadcastHashJoin
+Left keys [1]: [customer_id#268L]
+Right keys [1]: [customer_id#307L]
+Join type: LeftOuter
+Join condition: None
+
+(18) Project
+Output [8]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374]
+Input [9]: [country_code#276, customer_id#268L, first_name#269, last_name#270, email#271, region#293, customer_id#307L, active_policy_count#373L, total_annual_premium#374]
+
+(19) BatchScan lake.silver.payments
+Output [6]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335, _is_deleted#342]
+IcebergScan(table=lake.silver.payments, schemaId=0, snapshotId=6509945397414233911, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), customer_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(20) Filter
+Input [6]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335, _is_deleted#342]
+Condition : ((isnotnull(_is_deleted#342) AND NOT _is_deleted#342) AND isnotnull(customer_id#329L))
+
+(21) Project
+Output [5]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335]
+Input [6]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335, _is_deleted#342]
+
+(22) HashAggregate
+Input [5]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335]
+Keys [1]: [customer_id#329L]
+Functions [4]: [partial_sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END), partial_sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END), partial_sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END), partial_max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)]
+Aggregate Attributes [7]: [sum#535, isEmpty#536, sum#537, isEmpty#538, sum#539, isEmpty#540, max#541]
+Results [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+
+(23) Exchange
+Input [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+Arguments: hashpartitioning(customer_id#329L, 8), ENSURE_REQUIREMENTS, [plan_id=1181]
+
+(24) HashAggregate
+Input [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+Keys [1]: [customer_id#329L]
+Functions [4]: [sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END), sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END), sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END), max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)]
+Aggregate Attributes [4]: [sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END)#414, sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END)#415, sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END)#416, max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)#417]
+Results [5]: [customer_id#329L, sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END)#414 AS lifetime_paid#394, sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END)#415 AS outstanding_amount#395, sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END)#416 AS overdue_amount#396, max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)#417 AS last_payment_at#397]
+
+(25) BroadcastExchange
+Input [5]: [customer_id#329L, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1184]
+
+(26) BroadcastHashJoin
+Left keys [1]: [customer_id#268L]
+Right keys [1]: [customer_id#329L]
+Join type: LeftOuter
+Join condition: None
+
+(27) Project
+Output [12]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+Input [13]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374, customer_id#329L, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+
+(28) BatchScan lake.silver.claims
+Output [3]: [customer_id#350L, claim_amount#355, _is_deleted#367]
+IcebergScan(table=lake.silver.claims, schemaId=0, snapshotId=4214990197465871899, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), customer_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(29) Filter
+Input [3]: [customer_id#350L, claim_amount#355, _is_deleted#367]
+Condition : ((isnotnull(_is_deleted#367) AND NOT _is_deleted#367) AND isnotnull(customer_id#350L))
+
+(30) Project
+Output [2]: [customer_id#350L, claim_amount#355]
+Input [3]: [customer_id#350L, claim_amount#355, _is_deleted#367]
+
+(31) HashAggregate
+Input [2]: [customer_id#350L, claim_amount#355]
+Keys [1]: [customer_id#350L]
+Functions [2]: [partial_count(1), partial_sum(claim_amount#355)]
+Aggregate Attributes [3]: [count#549L, sum#550, isEmpty#551]
+Results [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+
+(32) Exchange
+Input [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+Arguments: hashpartitioning(customer_id#350L, 8), ENSURE_REQUIREMENTS, [plan_id=1187]
+
+(33) HashAggregate
+Input [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+Keys [1]: [customer_id#350L]
+Functions [2]: [count(1), sum(claim_amount#355)]
+Aggregate Attributes [2]: [count(1)#440L, sum(claim_amount#355)#441]
+Results [3]: [customer_id#350L, count(1)#440L AS claim_count#418L, sum(claim_amount#355)#441 AS total_claimed#419]
+
+(34) BroadcastExchange
+Input [3]: [customer_id#350L, claim_count#418L, total_claimed#419]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1190]
+
+(35) BroadcastHashJoin
+Left keys [1]: [customer_id#268L]
+Right keys [1]: [customer_id#350L]
+Join type: LeftOuter
+Join condition: None
+
+(36) Project
+Output [14]: [customer_id#268L, concat_ws( , first_name#269, last_name#270) AS full_name#442, CASE WHEN isnotnull(email#271) THEN concat(substring(email#271, 1, 1), ***@, substring_index(email#271, @, -1)) END AS email_masked#443, country_code#276, region#293, coalesce(active_policy_count#373L, 0) AS active_policy_count#444L, coalesce(total_annual_premium#374, 0.00) AS total_annual_premium#445, cast(coalesce(lifetime_paid#394, 0.00) as decimal(18,2)) AS lifetime_paid#446, cast(coalesce(outstanding_amount#395, 0.00) as decimal(18,2)) AS outstanding_amount#447, cast(coalesce(overdue_amount#396, 0.00) as decimal(18,2)) AS overdue_amount#448, coalesce(claim_count#418L, 0) AS claim_count#449L, cast(coalesce(total_claimed#419, 0.00) as decimal(18,2)) AS total_claimed#450, last_payment_at#397, (coalesce(active_policy_count#373L, 0) >= 1) AS is_active_customer#451]
+Input [15]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397, customer_id#350L, claim_count#418L, total_claimed#419]
+
+(37) AdaptiveSparkPlan
+Output [14]: [customer_id#268L, full_name#442, email_masked#443, country_code#276, region#293, active_policy_count#444L, total_annual_premium#445, lifetime_paid#446, outstanding_amount#447, overdue_amount#448, claim_count#449L, total_claimed#450, last_payment_at#397, is_active_customer#451]
+Arguments: isFinalPlan=false
+
+-- Final adaptive plan (after execution)
+
+== Physical Plan ==
+AdaptiveSparkPlan (84)
++- == Final Plan ==
+   ResultQueryStage (52)
+   +- * Project (51)
+      +- * BroadcastHashJoin LeftOuter BuildRight (50)
+         :- * Project (38)
+         :  +- * BroadcastHashJoin LeftOuter BuildRight (37)
+         :     :- * Project (25)
+         :     :  +- * BroadcastHashJoin LeftOuter BuildRight (24)
+         :     :     :- * Project (12)
+         :     :     :  +- * BroadcastHashJoin LeftOuter BuildRight (11)
+         :     :     :     :- * Project (4)
+         :     :     :     :  +- * Filter (3)
+         :     :     :     :     +- * ColumnarToRow (2)
+         :     :     :     :        +- BatchScan lake.silver.customers (1)
+         :     :     :     +- BroadcastQueryStage (10), Statistics(sizeInBytes=4.0 MiB, rowCount=45)
+         :     :     :        +- BroadcastExchange (9)
+         :     :     :           +- * Project (8)
+         :     :     :              +- * Filter (7)
+         :     :     :                 +- * ColumnarToRow (6)
+         :     :     :                    +- BatchScan lake.silver.country_region (5)
+         :     :     +- BroadcastQueryStage (23), Statistics(sizeInBytes=1536.0 KiB, rowCount=8.46E+3)
+         :     :        +- BroadcastExchange (22)
+         :     :           +- * HashAggregate (21)
+         :     :              +- AQEShuffleRead (20)
+         :     :                 +- ShuffleQueryStage (19), Statistics(sizeInBytes=554.6 KiB, rowCount=1.01E+4)
+         :     :                    +- Exchange (18)
+         :     :                       +- * HashAggregate (17)
+         :     :                          +- * Project (16)
+         :     :                             +- * Filter (15)
+         :     :                                +- * ColumnarToRow (14)
+         :     :                                   +- BatchScan lake.silver.policies (13)
+         :     +- BroadcastQueryStage (36), Statistics(sizeInBytes=1536.0 KiB, rowCount=1.01E+4)
+         :        +- BroadcastExchange (35)
+         :           +- * HashAggregate (34)
+         :              +- AQEShuffleRead (33)
+         :                 +- ShuffleQueryStage (32), Statistics(sizeInBytes=7.1 MiB, rowCount=6.21E+4)
+         :                    +- Exchange (31)
+         :                       +- * HashAggregate (30)
+         :                          +- * Project (29)
+         :                             +- * Filter (28)
+         :                                +- * ColumnarToRow (27)
+         :                                   +- BatchScan lake.silver.payments (26)
+         +- BroadcastQueryStage (49), Statistics(sizeInBytes=1088.0 KiB, rowCount=1.57E+3)
+            +- BroadcastExchange (48)
+               +- * HashAggregate (47)
+                  +- AQEShuffleRead (46)
+                     +- ShuffleQueryStage (45), Statistics(sizeInBytes=100.4 KiB, rowCount=1.84E+3)
+                        +- Exchange (44)
+                           +- * HashAggregate (43)
+                              +- * Project (42)
+                                 +- * Filter (41)
+                                    +- * ColumnarToRow (40)
+                                       +- BatchScan lake.silver.claims (39)
++- == Initial Plan ==
+   Project (83)
+   +- BroadcastHashJoin LeftOuter BuildRight (82)
+      :- Project (75)
+      :  +- BroadcastHashJoin LeftOuter BuildRight (74)
+      :     :- Project (67)
+      :     :  +- BroadcastHashJoin LeftOuter BuildRight (66)
+      :     :     :- Project (59)
+      :     :     :  +- BroadcastHashJoin LeftOuter BuildRight (58)
+      :     :     :     :- Project (54)
+      :     :     :     :  +- Filter (53)
+      :     :     :     :     +- BatchScan lake.silver.customers (1)
+      :     :     :     +- BroadcastExchange (57)
+      :     :     :        +- Project (56)
+      :     :     :           +- Filter (55)
+      :     :     :              +- BatchScan lake.silver.country_region (5)
+      :     :     +- BroadcastExchange (65)
+      :     :        +- HashAggregate (64)
+      :     :           +- Exchange (63)
+      :     :              +- HashAggregate (62)
+      :     :                 +- Project (61)
+      :     :                    +- Filter (60)
+      :     :                       +- BatchScan lake.silver.policies (13)
+      :     +- BroadcastExchange (73)
+      :        +- HashAggregate (72)
+      :           +- Exchange (71)
+      :              +- HashAggregate (70)
+      :                 +- Project (69)
+      :                    +- Filter (68)
+      :                       +- BatchScan lake.silver.payments (26)
+      +- BroadcastExchange (81)
+         +- HashAggregate (80)
+            +- Exchange (79)
+               +- HashAggregate (78)
+                  +- Project (77)
+                     +- Filter (76)
+                        +- BatchScan lake.silver.claims (39)
+
+
+(1) BatchScan lake.silver.customers
+Output [6]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, _is_deleted#285]
+IcebergScan(table=lake.silver.customers, schemaId=0, snapshotId=266508442338120431, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), runtimeFilters=, groupedBy=)
+
+(2) ColumnarToRow [codegen id : 8]
+Input [6]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, _is_deleted#285]
+
+(3) Filter [codegen id : 8]
+Input [6]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, _is_deleted#285]
+Condition : (isnotnull(_is_deleted#285) AND NOT _is_deleted#285)
+
+(4) Project [codegen id : 8]
+Output [5]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276]
+Input [6]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, _is_deleted#285]
+
+(5) BatchScan lake.silver.country_region
+Output [3]: [country_code#291, region#293, _is_deleted#299]
+IcebergScan(table=lake.silver.country_region, schemaId=0, snapshotId=2035190390503314732, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), country_code IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(6) ColumnarToRow [codegen id : 1]
+Input [3]: [country_code#291, region#293, _is_deleted#299]
+
+(7) Filter [codegen id : 1]
+Input [3]: [country_code#291, region#293, _is_deleted#299]
+Condition : ((isnotnull(_is_deleted#299) AND NOT _is_deleted#299) AND isnotnull(country_code#291))
+
+(8) Project [codegen id : 1]
+Output [2]: [country_code#291, region#293]
+Input [3]: [country_code#291, region#293, _is_deleted#299]
+
+(9) BroadcastExchange
+Input [2]: [country_code#291, region#293]
+Arguments: HashedRelationBroadcastMode(List(input[0, string, true]),false), [plan_id=1207]
+
+(10) BroadcastQueryStage
+Output [2]: [country_code#291, region#293]
+Arguments: 0
+
+(11) BroadcastHashJoin [codegen id : 8]
+Left keys [1]: [country_code#276]
+Right keys [1]: [country_code#291]
+Join type: LeftOuter
+Join condition: None
+
+(12) Project [codegen id : 8]
+Output [6]: [country_code#276, customer_id#268L, first_name#269, last_name#270, email#271, region#293]
+Input [7]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, country_code#291, region#293]
+
+(13) BatchScan lake.silver.policies
+Output [7]: [customer_id#307L, premium_amount#309, billing_frequency#310, start_date#311, end_date#312, status#313, _is_deleted#321]
+IcebergScan(table=lake.silver.policies, schemaId=0, snapshotId=1304835473964042594, branch=null, filters=_is_deleted IS NOT NULL, status IS NOT NULL, start_date IS NOT NULL, end_date IS NOT NULL, NOT (_is_deleted = true), status = 'ACTIVE', start_date <= 20801, end_date >= 20801, customer_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(14) ColumnarToRow [codegen id : 2]
+Input [7]: [customer_id#307L, premium_amount#309, billing_frequency#310, start_date#311, end_date#312, status#313, _is_deleted#321]
+
+(15) Filter [codegen id : 2]
+Input [7]: [customer_id#307L, premium_amount#309, billing_frequency#310, start_date#311, end_date#312, status#313, _is_deleted#321]
+Condition : ((((((((isnotnull(_is_deleted#321) AND isnotnull(status#313)) AND isnotnull(start_date#311)) AND isnotnull(end_date#312)) AND NOT _is_deleted#321) AND (status#313 = ACTIVE)) AND (start_date#311 <= 2026-12-14)) AND (2026-12-14 <= end_date#312)) AND isnotnull(customer_id#307L))
+
+(16) Project [codegen id : 2]
+Output [3]: [customer_id#307L, premium_amount#309, billing_frequency#310]
+Input [7]: [customer_id#307L, premium_amount#309, billing_frequency#310, start_date#311, end_date#312, status#313, _is_deleted#321]
+
+(17) HashAggregate [codegen id : 2]
+Input [3]: [customer_id#307L, premium_amount#309, billing_frequency#310]
+Keys [1]: [customer_id#307L]
+Functions [2]: [partial_count(1), partial_sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))]
+Aggregate Attributes [3]: [count#529L, sum#530, isEmpty#531]
+Results [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+
+(18) Exchange
+Input [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+Arguments: hashpartitioning(customer_id#307L, 8), ENSURE_REQUIREMENTS, [plan_id=1240]
+
+(19) ShuffleQueryStage
+Output [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+Arguments: 1
+
+(20) AQEShuffleRead
+Input [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+Arguments: coalesced
+
+(21) HashAggregate [codegen id : 7]
+Input [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+Keys [1]: [customer_id#307L]
+Functions [2]: [count(1), sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))]
+Aggregate Attributes [2]: [count(1)#392L, sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))#393]
+Results [3]: [customer_id#307L, count(1)#392L AS active_policy_count#373L, cast(sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))#393 as decimal(18,2)) AS total_annual_premium#374]
+
+(22) BroadcastExchange
+Input [3]: [customer_id#307L, active_policy_count#373L, total_annual_premium#374]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1563]
+
+(23) BroadcastQueryStage
+Output [3]: [customer_id#307L, active_policy_count#373L, total_annual_premium#374]
+Arguments: 6
+
+(24) BroadcastHashJoin [codegen id : 8]
+Left keys [1]: [customer_id#268L]
+Right keys [1]: [customer_id#307L]
+Join type: LeftOuter
+Join condition: None
+
+(25) Project [codegen id : 8]
+Output [8]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374]
+Input [9]: [country_code#276, customer_id#268L, first_name#269, last_name#270, email#271, region#293, customer_id#307L, active_policy_count#373L, total_annual_premium#374]
+
+(26) BatchScan lake.silver.payments
+Output [6]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335, _is_deleted#342]
+IcebergScan(table=lake.silver.payments, schemaId=0, snapshotId=6509945397414233911, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), customer_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(27) ColumnarToRow [codegen id : 3]
+Input [6]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335, _is_deleted#342]
+
+(28) Filter [codegen id : 3]
+Input [6]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335, _is_deleted#342]
+Condition : ((isnotnull(_is_deleted#342) AND NOT _is_deleted#342) AND isnotnull(customer_id#329L))
+
+(29) Project [codegen id : 3]
+Output [5]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335]
+Input [6]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335, _is_deleted#342]
+
+(30) HashAggregate [codegen id : 3]
+Input [5]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335]
+Keys [1]: [customer_id#329L]
+Functions [4]: [partial_sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END), partial_sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END), partial_sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END), partial_max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)]
+Aggregate Attributes [7]: [sum#535, isEmpty#536, sum#537, isEmpty#538, sum#539, isEmpty#540, max#541]
+Results [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+
+(31) Exchange
+Input [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+Arguments: hashpartitioning(customer_id#329L, 8), ENSURE_REQUIREMENTS, [plan_id=1278]
+
+(32) ShuffleQueryStage
+Output [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+Arguments: 2
+
+(33) AQEShuffleRead
+Input [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+Arguments: coalesced
+
+(34) HashAggregate [codegen id : 6]
+Input [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+Keys [1]: [customer_id#329L]
+Functions [4]: [sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END), sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END), sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END), max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)]
+Aggregate Attributes [4]: [sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END)#414, sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END)#415, sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END)#416, max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)#417]
+Results [5]: [customer_id#329L, sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END)#414 AS lifetime_paid#394, sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END)#415 AS outstanding_amount#395, sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END)#416 AS overdue_amount#396, max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)#417 AS last_payment_at#397]
+
+(35) BroadcastExchange
+Input [5]: [customer_id#329L, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1502]
+
+(36) BroadcastQueryStage
+Output [5]: [customer_id#329L, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+Arguments: 5
+
+(37) BroadcastHashJoin [codegen id : 8]
+Left keys [1]: [customer_id#268L]
+Right keys [1]: [customer_id#329L]
+Join type: LeftOuter
+Join condition: None
+
+(38) Project [codegen id : 8]
+Output [12]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+Input [13]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374, customer_id#329L, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+
+(39) BatchScan lake.silver.claims
+Output [3]: [customer_id#350L, claim_amount#355, _is_deleted#367]
+IcebergScan(table=lake.silver.claims, schemaId=0, snapshotId=4214990197465871899, branch=null, filters=_is_deleted IS NOT NULL, NOT (_is_deleted = true), customer_id IS NOT NULL, runtimeFilters=, groupedBy=)
+
+(40) ColumnarToRow [codegen id : 4]
+Input [3]: [customer_id#350L, claim_amount#355, _is_deleted#367]
+
+(41) Filter [codegen id : 4]
+Input [3]: [customer_id#350L, claim_amount#355, _is_deleted#367]
+Condition : ((isnotnull(_is_deleted#367) AND NOT _is_deleted#367) AND isnotnull(customer_id#350L))
+
+(42) Project [codegen id : 4]
+Output [2]: [customer_id#350L, claim_amount#355]
+Input [3]: [customer_id#350L, claim_amount#355, _is_deleted#367]
+
+(43) HashAggregate [codegen id : 4]
+Input [2]: [customer_id#350L, claim_amount#355]
+Keys [1]: [customer_id#350L]
+Functions [2]: [partial_count(1), partial_sum(claim_amount#355)]
+Aggregate Attributes [3]: [count#549L, sum#550, isEmpty#551]
+Results [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+
+(44) Exchange
+Input [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+Arguments: hashpartitioning(customer_id#350L, 8), ENSURE_REQUIREMENTS, [plan_id=1316]
+
+(45) ShuffleQueryStage
+Output [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+Arguments: 3
+
+(46) AQEShuffleRead
+Input [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+Arguments: coalesced
+
+(47) HashAggregate [codegen id : 5]
+Input [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+Keys [1]: [customer_id#350L]
+Functions [2]: [count(1), sum(claim_amount#355)]
+Aggregate Attributes [2]: [count(1)#440L, sum(claim_amount#355)#441]
+Results [3]: [customer_id#350L, count(1)#440L AS claim_count#418L, sum(claim_amount#355)#441 AS total_claimed#419]
+
+(48) BroadcastExchange
+Input [3]: [customer_id#350L, claim_count#418L, total_claimed#419]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1441]
+
+(49) BroadcastQueryStage
+Output [3]: [customer_id#350L, claim_count#418L, total_claimed#419]
+Arguments: 4
+
+(50) BroadcastHashJoin [codegen id : 8]
+Left keys [1]: [customer_id#268L]
+Right keys [1]: [customer_id#350L]
+Join type: LeftOuter
+Join condition: None
+
+(51) Project [codegen id : 8]
+Output [14]: [customer_id#268L, concat_ws( , first_name#269, last_name#270) AS full_name#442, CASE WHEN isnotnull(email#271) THEN concat(substring(email#271, 1, 1), ***@, substring_index(email#271, @, -1)) END AS email_masked#443, country_code#276, region#293, coalesce(active_policy_count#373L, 0) AS active_policy_count#444L, coalesce(total_annual_premium#374, 0.00) AS total_annual_premium#445, cast(coalesce(lifetime_paid#394, 0.00) as decimal(18,2)) AS lifetime_paid#446, cast(coalesce(outstanding_amount#395, 0.00) as decimal(18,2)) AS outstanding_amount#447, cast(coalesce(overdue_amount#396, 0.00) as decimal(18,2)) AS overdue_amount#448, coalesce(claim_count#418L, 0) AS claim_count#449L, cast(coalesce(total_claimed#419, 0.00) as decimal(18,2)) AS total_claimed#450, last_payment_at#397, (coalesce(active_policy_count#373L, 0) >= 1) AS is_active_customer#451]
+Input [15]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397, customer_id#350L, claim_count#418L, total_claimed#419]
+
+(52) ResultQueryStage
+Output [14]: [customer_id#268L, full_name#442, email_masked#443, country_code#276, region#293, active_policy_count#444L, total_annual_premium#445, lifetime_paid#446, outstanding_amount#447, overdue_amount#448, claim_count#449L, total_claimed#450, last_payment_at#397, is_active_customer#451]
+Arguments: 7
+
+(53) Filter
+Input [6]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, _is_deleted#285]
+Condition : (isnotnull(_is_deleted#285) AND NOT _is_deleted#285)
+
+(54) Project
+Output [5]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276]
+Input [6]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, _is_deleted#285]
+
+(55) Filter
+Input [3]: [country_code#291, region#293, _is_deleted#299]
+Condition : ((isnotnull(_is_deleted#299) AND NOT _is_deleted#299) AND isnotnull(country_code#291))
+
+(56) Project
+Output [2]: [country_code#291, region#293]
+Input [3]: [country_code#291, region#293, _is_deleted#299]
+
+(57) BroadcastExchange
+Input [2]: [country_code#291, region#293]
+Arguments: HashedRelationBroadcastMode(List(input[0, string, true]),false), [plan_id=1172]
+
+(58) BroadcastHashJoin
+Left keys [1]: [country_code#276]
+Right keys [1]: [country_code#291]
+Join type: LeftOuter
+Join condition: None
+
+(59) Project
+Output [6]: [country_code#276, customer_id#268L, first_name#269, last_name#270, email#271, region#293]
+Input [7]: [customer_id#268L, first_name#269, last_name#270, email#271, country_code#276, country_code#291, region#293]
+
+(60) Filter
+Input [7]: [customer_id#307L, premium_amount#309, billing_frequency#310, start_date#311, end_date#312, status#313, _is_deleted#321]
+Condition : ((((((((isnotnull(_is_deleted#321) AND isnotnull(status#313)) AND isnotnull(start_date#311)) AND isnotnull(end_date#312)) AND NOT _is_deleted#321) AND (status#313 = ACTIVE)) AND (start_date#311 <= 2026-12-14)) AND (2026-12-14 <= end_date#312)) AND isnotnull(customer_id#307L))
+
+(61) Project
+Output [3]: [customer_id#307L, premium_amount#309, billing_frequency#310]
+Input [7]: [customer_id#307L, premium_amount#309, billing_frequency#310, start_date#311, end_date#312, status#313, _is_deleted#321]
+
+(62) HashAggregate
+Input [3]: [customer_id#307L, premium_amount#309, billing_frequency#310]
+Keys [1]: [customer_id#307L]
+Functions [2]: [partial_count(1), partial_sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))]
+Aggregate Attributes [3]: [count#529L, sum#530, isEmpty#531]
+Results [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+
+(63) Exchange
+Input [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+Arguments: hashpartitioning(customer_id#307L, 8), ENSURE_REQUIREMENTS, [plan_id=1175]
+
+(64) HashAggregate
+Input [4]: [customer_id#307L, count#532L, sum#533, isEmpty#534]
+Keys [1]: [customer_id#307L]
+Functions [2]: [count(1), sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))]
+Aggregate Attributes [2]: [count(1)#392L, sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))#393]
+Results [3]: [customer_id#307L, count(1)#392L AS active_policy_count#373L, cast(sum(cast((premium_amount#309 * CASE WHEN (billing_frequency#310 = ANNUAL) THEN 1 ELSE CASE WHEN (billing_frequency#310 = QUARTERLY) THEN 4 ELSE CASE WHEN (billing_frequency#310 = MONTHLY) THEN 12 END END END) as decimal(18,2)))#393 as decimal(18,2)) AS total_annual_premium#374]
+
+(65) BroadcastExchange
+Input [3]: [customer_id#307L, active_policy_count#373L, total_annual_premium#374]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1178]
+
+(66) BroadcastHashJoin
+Left keys [1]: [customer_id#268L]
+Right keys [1]: [customer_id#307L]
+Join type: LeftOuter
+Join condition: None
+
+(67) Project
+Output [8]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374]
+Input [9]: [country_code#276, customer_id#268L, first_name#269, last_name#270, email#271, region#293, customer_id#307L, active_policy_count#373L, total_annual_premium#374]
+
+(68) Filter
+Input [6]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335, _is_deleted#342]
+Condition : ((isnotnull(_is_deleted#342) AND NOT _is_deleted#342) AND isnotnull(customer_id#329L))
+
+(69) Project
+Output [5]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335]
+Input [6]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335, _is_deleted#342]
+
+(70) HashAggregate
+Input [5]: [customer_id#329L, amount#330, due_date#332, payment_date#333, status#335]
+Keys [1]: [customer_id#329L]
+Functions [4]: [partial_sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END), partial_sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END), partial_sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END), partial_max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)]
+Aggregate Attributes [7]: [sum#535, isEmpty#536, sum#537, isEmpty#538, sum#539, isEmpty#540, max#541]
+Results [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+
+(71) Exchange
+Input [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+Arguments: hashpartitioning(customer_id#329L, 8), ENSURE_REQUIREMENTS, [plan_id=1181]
+
+(72) HashAggregate
+Input [8]: [customer_id#329L, sum#542, isEmpty#543, sum#544, isEmpty#545, sum#546, isEmpty#547, max#548]
+Keys [1]: [customer_id#329L]
+Functions [4]: [sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END), sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END), sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END), max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)]
+Aggregate Attributes [4]: [sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END)#414, sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END)#415, sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END)#416, max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)#417]
+Results [5]: [customer_id#329L, sum(CASE WHEN (status#335 = COMPLETED) THEN amount#330 END)#414 AS lifetime_paid#394, sum(CASE WHEN status#335 IN (PENDING,FAILED) THEN amount#330 END)#415 AS outstanding_amount#395, sum(CASE WHEN (status#335 IN (PENDING,FAILED) AND (due_date#332 < 2026-12-14)) THEN amount#330 END)#416 AS overdue_amount#396, max(CASE WHEN status#335 IN (COMPLETED,REFUNDED) THEN payment_date#333 END)#417 AS last_payment_at#397]
+
+(73) BroadcastExchange
+Input [5]: [customer_id#329L, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1184]
+
+(74) BroadcastHashJoin
+Left keys [1]: [customer_id#268L]
+Right keys [1]: [customer_id#329L]
+Join type: LeftOuter
+Join condition: None
+
+(75) Project
+Output [12]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+Input [13]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374, customer_id#329L, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397]
+
+(76) Filter
+Input [3]: [customer_id#350L, claim_amount#355, _is_deleted#367]
+Condition : ((isnotnull(_is_deleted#367) AND NOT _is_deleted#367) AND isnotnull(customer_id#350L))
+
+(77) Project
+Output [2]: [customer_id#350L, claim_amount#355]
+Input [3]: [customer_id#350L, claim_amount#355, _is_deleted#367]
+
+(78) HashAggregate
+Input [2]: [customer_id#350L, claim_amount#355]
+Keys [1]: [customer_id#350L]
+Functions [2]: [partial_count(1), partial_sum(claim_amount#355)]
+Aggregate Attributes [3]: [count#549L, sum#550, isEmpty#551]
+Results [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+
+(79) Exchange
+Input [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+Arguments: hashpartitioning(customer_id#350L, 8), ENSURE_REQUIREMENTS, [plan_id=1187]
+
+(80) HashAggregate
+Input [4]: [customer_id#350L, count#552L, sum#553, isEmpty#554]
+Keys [1]: [customer_id#350L]
+Functions [2]: [count(1), sum(claim_amount#355)]
+Aggregate Attributes [2]: [count(1)#440L, sum(claim_amount#355)#441]
+Results [3]: [customer_id#350L, count(1)#440L AS claim_count#418L, sum(claim_amount#355)#441 AS total_claimed#419]
+
+(81) BroadcastExchange
+Input [3]: [customer_id#350L, claim_count#418L, total_claimed#419]
+Arguments: HashedRelationBroadcastMode(List(input[0, bigint, true]),false), [plan_id=1190]
+
+(82) BroadcastHashJoin
+Left keys [1]: [customer_id#268L]
+Right keys [1]: [customer_id#350L]
+Join type: LeftOuter
+Join condition: None
+
+(83) Project
+Output [14]: [customer_id#268L, concat_ws( , first_name#269, last_name#270) AS full_name#442, CASE WHEN isnotnull(email#271) THEN concat(substring(email#271, 1, 1), ***@, substring_index(email#271, @, -1)) END AS email_masked#443, country_code#276, region#293, coalesce(active_policy_count#373L, 0) AS active_policy_count#444L, coalesce(total_annual_premium#374, 0.00) AS total_annual_premium#445, cast(coalesce(lifetime_paid#394, 0.00) as decimal(18,2)) AS lifetime_paid#446, cast(coalesce(outstanding_amount#395, 0.00) as decimal(18,2)) AS outstanding_amount#447, cast(coalesce(overdue_amount#396, 0.00) as decimal(18,2)) AS overdue_amount#448, coalesce(claim_count#418L, 0) AS claim_count#449L, cast(coalesce(total_claimed#419, 0.00) as decimal(18,2)) AS total_claimed#450, last_payment_at#397, (coalesce(active_policy_count#373L, 0) >= 1) AS is_active_customer#451]
+Input [15]: [customer_id#268L, country_code#276, first_name#269, last_name#270, email#271, region#293, active_policy_count#373L, total_annual_premium#374, lifetime_paid#394, outstanding_amount#395, overdue_amount#396, last_payment_at#397, customer_id#350L, claim_count#418L, total_claimed#419]
+
+(84) AdaptiveSparkPlan
+Output [14]: [customer_id#268L, full_name#442, email_masked#443, country_code#276, region#293, active_policy_count#444L, total_annual_premium#445, lifetime_paid#446, outstanding_amount#447, overdue_amount#448, claim_count#449L, total_claimed#450, last_payment_at#397, is_active_customer#451]
+Arguments: isFinalPlan=true
