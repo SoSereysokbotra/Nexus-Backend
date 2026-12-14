@@ -3,8 +3,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.13, for review |
-| **Date** | 2026-12-13 |
+| **Status** | Draft v0.14, for review |
+| **Date** | 2026-12-14 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
 | **Changes in v0.4** | **Decisions approved:** Q1: MinIO by default, SeaweedFS as fallback, S3 API only (ADR-002 **Accepted**). Q3: CDC Bronze tables are append-only Apache Iceberg (ADR-003 **Accepted**, amended). Q13: Java 21 LTS with Maven (ADR-023 **Accepted**). New §15.4 configuration plans covering storage, Spark/Iceberg and the Maven build. ADR files created in `docs/decisions/`. Q14 (bucket layout) raised by the storage decision. |
@@ -17,6 +17,7 @@
 | **Changes in v0.11** | **Recorded from the M1 public-data build, which answers Q11.** Two calibration datasets, both with a reuse licence and a stated origin, and what each one fits (§4.6.3). `calibrate` as built, with its two fit kinds, its manifest-driven provenance and its rule for an age band the data does not cover (§4.6.2–§4.6.3). `docs/data-sources.md` records licences, checksums and the realism result per profile. |
 | **Changes in v0.13** | **Claims now come through the API.** The extraction API is built (§4.5): keyset paging on `(updated_at, claim_id)`, an opaque cursor, `asOf`, the `extractor` key and a 10 requests/s limiter. §5.1 records the Python extractor's side: page size, window end from `updatedAt`, 429 and 5xx behaviour, resumable paging through `batch_runs.cursor`, and byte-identical `_raw_document` with the direct read. |
 | **Changes in v0.12** | **Recorded from the M2 external-ingestion build.** `kind: file` as a third contract kind, with no watermark and a logical primary key (§5.5, §11.1). The file job's rules: CSV only, exact header, identity by content checksum, whole-file validation with stable rejection codes, a `.reason.json` sidecar, and no watermark movement (§5.5). `_source_file` and `_file_checksum` as the two extra Bronze columns of a file source. |
+| **Changes in v0.14** | **Recorded from the M2 catalog and Silver build.** The Iceberg catalog is **Hive Metastore 3.1.3**, not 4.x: Iceberg's Hive client calls `get_table`, which Hive 4 removed (§15.4.2). The metastore holds an S3A key pair of its own (the maintenance component's), because it creates namespace directories itself. The Spark image as built: `spark-hadoop-cloud` for the S3A committer, Python 3.12 for driver and workers, the directory committer staging on local disk (§15.4.2). Silver as built (§7.2, §7.3): `silver.country_region`, runs and loaded batches tracked in `silver_runs` and `silver_batches`, one run id per attempt, rule counts taken before anything is written. Counted DQ checks take a `where` scope and never count a null key as a duplicate (§8.1). Measured catalog memory (§15.2). |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -867,6 +868,7 @@ Types (batch Parquet, M1): `_source_version` int64, `_ingested_at` timestamp (µ
 | Table | Grain | Source |
 |---|---|---|
 | `silver.customers` | 1 row per `customer_id` | `bronze/crm/customers` |
+| `silver.country_region` | 1 row per `country_code` | `bronze/external/country_region` (§5.5) |
 | `silver.policies` | 1 row per `policy_id` | `bronze/policy/policies` |
 | `silver.payments` | 1 row per `payment_id` | Iceberg `bronze.payments_cdc` (from M4; batch Bronze before that) |
 | `silver.claims` | 1 row per `claim_id` | `bronze/claims/claims` |
@@ -875,7 +877,8 @@ Types (batch Parquet, M1): `_source_version` int64, `_ingested_at` timestamp (µ
 | `silver.quarantine_<entity>` | 1 row per rejected record version | All of the above |
 
 ### 7.3 Processing modes
-- **Incremental (default):** process only the Bronze batches committed since the last successful Silver run, tracked in `platform_meta.batch_runs`.
+- **Incremental (default):** process only the Bronze batches committed since the last successful Silver run. `platform_meta.batch_runs` lists the committed batches; `silver_batches` records which of them each Silver table already holds, written in the same transaction that marks the run COMMITTED in `silver_runs`, so a failed run leaves its batches pending. Every attempt gets its own run id, so a re-run or a rebuild keeps the earlier run's record.
+- **Order of a run:** read the pending batches through the manifest, keep each key's newest `_source_version`, standardize, check, then write. Rule counts are computed **before** the write, so a rule that cannot run (for example a missing reference table) fails the run with nothing written. The Silver table gets one Iceberg commit and the quarantine table its own.
 - **Full rebuild:** a parameterized DAG run that rebuilds a Silver table from all Bronze data. This is used after a logic fix. It must produce the same result as incremental processing (tested in Section 14).
 
 ### 7.4 Gold datasets
@@ -935,6 +938,8 @@ Gold builds **join across source systems**: customers ↔ policies ↔ payments 
 
 ### 8.1 Framework
 Rules are declared in YAML (`data-quality/rules/<entity>.yaml`) and run by a small PySpark rule engine in `processing/common/dq/` (ADR-009). Each rule has an `id`, `entity`, `expression` or check type, `severity` (`error` → quarantine, `warn` → flag and count) and `description`.
+
+Check types as built: `not_null`, `regex` and `expr` judge one row and can quarantine it. `unique` and `exists_in` judge a value against other rows or a reference table; they are **counted and reported, never quarantined**. A counted check can take a `where` condition that limits the rows it looks at (CUS-005 uses `where: NOT _is_deleted`), and a null key is never a duplicate of another null.
 
 Example:
 
@@ -1250,7 +1255,7 @@ Not everything runs at once. Services are grouped into compose profiles.
 | `apps` | `customer-service`, `policy-service`, `payment-service`, `claims-service` (≤ 350 MB each) | ~1.4 GB (measured in M1 after a smoke test: ≈ 1.05 GiB, 210–292 MiB each) |
 | `lake` | Object storage, `platform_meta` Postgres | ~0.5 GB (measured in M1 after the first full extraction, ≈ 13 MB of Bronze: SeaweedFS ≈ 292 MiB, `platform_meta` ≈ 41 MiB) |
 | `spark` | Spark master + 1 worker (2 cores, 2–3 GB) | ~3.0 GB |
-| `catalog` | Hive Metastore (+ its Postgres DB) | ~0.8 GB |
+| `catalog` | Hive Metastore (+ its Postgres DB) | ~0.8 GB (measured in M2 after a Silver build: metastore ≈ 150–215 MiB of a 1 GiB limit, its Postgres ≈ 55–100 MiB of 256 MiB) |
 | `query` | Trino (single node), `data-api-service` | ~1.9–2.4 GB |
 | `streaming` | Kafka (KRaft, 1 broker), Kafka Connect + Debezium | ~2.0 GB |
 | `orchestration` | Airflow (LocalExecutor) + metadata DB | ~2.0 GB |
@@ -1421,7 +1426,18 @@ spark.sql.defaultCatalog                        lake
 **Spark image** (`infrastructure/docker/spark/`):
 - `hadoop-aws` matching Spark's bundled Hadoop version, plus its AWS SDK bundle.
 - `iceberg-spark-runtime-<spark>_<scala>`.
-- All versions pinned and compatibility-checked together.
+- `spark-hadoop-cloud`, which holds the S3A committer classes that the commit protocol below names. Without it every SQL write fails.
+- Python 3.12, the project's version, for the driver and the Python workers. The base image ships 3.10, and the jobs import the project's own modules.
+- All versions pinned and compatibility-checked together (`infrastructure/VERSIONS.md`).
+
+As built, the entrypoint also sets the S3A **directory committer** (`spark.sql.sources.commitProtocolClass` = `PathOutputCommitProtocol`). It stages uploads in the container's `/tmp`, because the repository is mounted read-only. In M2 the jobs run in this one container with `local[2]`; M3 splits it into a master and a worker.
+
+**Hive Metastore** (`infrastructure/docker/hive-metastore/`, `catalog` profile):
+- **Version 3.1.3, not 4.x.** Spark's and Iceberg's Hive client calls the Thrift method `get_table`, which Hive 4 removed (HIVE-26537). Against a 4.x metastore every table operation fails with `Invalid method name: 'get_table'`.
+- Postgres stores the catalog: its own `metastore_db`, separate from `platform_meta`. The schema tool creates the schema on first start.
+- The metastore has an **S3A key pair of its own**, the maintenance component's (§6.1). `CREATE NAMESPACE … LOCATION` makes the metastore create the directory itself.
+- The site file holds that key pair and the database password, so `scripts/init_metastore_config.py` generates it from `.env` into the git-ignored `infrastructure/hive/generated/`.
+- Namespace locations are bucket roots **with** the trailing slash (`s3a://silver/`). The metastore turns a bare `s3a://silver` into an empty Hadoop path and refuses it.
 
 **Trino** (`serving/trino/catalog/lake.properties`):
 - Iceberg connector against the same Hive Metastore.
