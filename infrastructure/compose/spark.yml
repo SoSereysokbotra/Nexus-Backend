@@ -1,18 +1,65 @@
-# Spark for the Silver and Gold builds (spec §15.4.2, §15.4.4).
-# Started with the `spark` profile; jobs are run into it:
+# Spark for the Silver and Gold builds (spec §15.4.2, §15.4.4): a standalone cluster of one
+# master and one worker (M3), and a client container that submits a job to it.
+# Started with the `spark` profile; a job is run into the client:
 #     docker compose --profile spark,catalog,lake run --rm spark \
 #         /opt/edl/processing/silver/build.py --tables country_region,customers
 #
-# M2 runs everything in this one container (local[2]); M3 splits it into a master and a
-# worker that keep this image and these settings.
+# The job's driver runs in the `spark` container (client mode) and its executors on the
+# worker. All three use the same image and the same settings; SPARK_MASTER=local[2] in .env
+# still runs a job entirely in the client, as M2 did.
 #
 # The Spark batch component gets its own bucket-scoped key pair (§6.1): it reads Bronze and
-# writes Silver, Gold and platform. It cannot touch landing.
+# writes Silver, Gold and platform. It cannot touch landing. The driver passes the key to
+# the executors in the job's configuration, so the worker holds no credential of its own.
 #
 # The repository is mounted read-only at /opt/edl, so a job is a file in this repository
 # and changes need no image rebuild.
 
+x-spark-daemon: &spark-daemon
+  image: edl/spark:dev
+  profiles: ["spark"]
+  # The image's entrypoint is the job submitter; a daemon runs Spark's own launcher.
+  entrypoint: ["/opt/spark/bin/spark-class"]
+  environment: &daemon-env
+    SPARK_NO_DAEMONIZE: "true"
+    SPARK_DAEMON_MEMORY: 256m
+    PYTHONPATH: /opt/edl
+  volumes:
+    - ../..:/opt/edl:ro
+  restart: unless-stopped
+
 services:
+  spark-master:
+    <<: *spark-daemon
+    command: ["org.apache.spark.deploy.master.Master", "--host", "spark-master", "--port", "7077", "--webui-port", "8080"]
+    ports:
+      - "127.0.0.1:${SPARK_MASTER_UI_HOST_PORT:-8090}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/json/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+
+  spark-worker:
+    <<: *spark-daemon
+    command: ["org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077", "--webui-port", "8081"]
+    environment:
+      <<: *daemon-env
+      # What the worker offers to executors: 2 cores and 2 GB (§15.2). The worker's own JVM
+      # is SPARK_DAEMON_MEMORY on top, inside mem_limit.
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-2g}
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/json/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 2560m
+
   spark:
     build:
       context: ../docker/spark
@@ -31,8 +78,9 @@ services:
       BUCKET_GOLD: ${BUCKET_GOLD:?set it in .env}
       BUCKET_PLATFORM: ${BUCKET_PLATFORM:?set it in .env}
       HIVE_METASTORE_URI: ${HIVE_METASTORE_URI:-thrift://hive-metastore:9083}
-      SPARK_MASTER: ${SPARK_MASTER:-local[2]}
-      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-1536m}
+      SPARK_MASTER: ${SPARK_MASTER:-spark://spark-master:7077}
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-1g}
+      SPARK_EXECUTOR_MEMORY: ${SPARK_EXECUTOR_MEMORY:-1536m}
       SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS:-8}
       PLATFORM_DB_HOST: platform-meta-db
       PLATFORM_DB_HOST_PORT: "5432"
@@ -43,7 +91,10 @@ services:
     volumes:
       - ../..:/opt/edl:ro
       - spark-events:/tmp/spark-events
-    mem_limit: 2048m
+    depends_on:
+      spark-worker:
+        condition: service_healthy
+    mem_limit: 1536m
     restart: "no"
 
 volumes:

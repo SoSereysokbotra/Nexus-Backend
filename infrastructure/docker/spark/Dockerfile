@@ -6,8 +6,9 @@
 # Versions are pinned to each other: they must match the Hadoop that Spark bundles and the
 # Scala/Spark line of the Iceberg artifact. Record changes in infrastructure/VERSIONS.md.
 #
-# M2 runs jobs in this one container with `--master local[2]`. M3 turns it into a master
-# and a worker using the same image; nothing in a job depends on the deployment mode.
+# One image for every role (M3): the standalone master and worker run Spark's launcher
+# (infrastructure/compose/spark.yml), and a job's client runs the entrypoint below. Nothing
+# in a job depends on the deployment mode; SPARK_MASTER=local[2] still runs it alone.
 #
 # Pinned by tag AND digest; the entrypoint turns the environment into spark-submit flags
 # (infrastructure/docker/spark/edl-spark-submit).

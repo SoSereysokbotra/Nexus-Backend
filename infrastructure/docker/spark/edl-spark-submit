@@ -20,11 +20,24 @@ set -euo pipefail
 : "${HIVE_METASTORE_URI:?HIVE_METASTORE_URI is not set}"
 
 MASTER="${SPARK_MASTER:-local[2]}"
-DRIVER_MEMORY="${SPARK_DRIVER_MEMORY:-1536m}"
+DRIVER_MEMORY="${SPARK_DRIVER_MEMORY:-1g}"
+
+cluster=()
+if [[ "$MASTER" == spark://* ]]; then
+  # Client mode on the standalone cluster (M3): the executors on the worker connect back to
+  # this driver, so it advertises its address on the compose network rather than a
+  # container name that only this container knows.
+  cluster=(
+    --executor-memory "${SPARK_EXECUTOR_MEMORY:-1536m}"
+    --conf spark.driver.host="$(hostname -i | awk '{print $1}')"
+    --conf spark.driver.bindAddress=0.0.0.0
+  )
+fi
 
 common=(
   --master "$MASTER"
   --driver-memory "$DRIVER_MEMORY"
+  "${cluster[@]}"
   --conf spark.ui.enabled=false
   # One storage configuration for Spark, Iceberg and plain Parquet (§15.4.2).
   --conf spark.hadoop.fs.s3a.endpoint="$S3_ENDPOINT"
@@ -34,10 +47,13 @@ common=(
   --conf spark.hadoop.fs.s3a.access.key="$S3_ACCESS_KEY_SPARK_BATCH"
   --conf spark.hadoop.fs.s3a.secret.key="$S3_SECRET_KEY_SPARK_BATCH"
   --conf spark.hadoop.fs.s3a.aws.credentials.provider=org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider
-  --conf spark.hadoop.fs.s3a.committer.name=directory
-  # The directory committer stages uploads on local disk before the S3 multipart upload;
-  # /opt/edl is mounted read-only into the job, so staging goes to the container's /tmp.
-  --conf spark.hadoop.fs.s3a.committer.staging.tmp.path=/tmp/spark-staging
+  # The magic committer (M3): tasks upload straight to the bucket as uncompleted multipart
+  # uploads and record them in the bucket too, and the job commit completes them. The
+  # directory committer of M2 kept that record on each machine's local disk, which only
+  # works while driver and executors share one container. It needs a consistent store,
+  # which the S3-compatible backend is (§15.4.1).
+  --conf spark.hadoop.fs.s3a.committer.name=magic
+  --conf spark.hadoop.fs.s3a.committer.magic.enabled=true
   --conf spark.sql.sources.commitProtocolClass=org.apache.spark.internal.io.cloud.PathOutputCommitProtocol
   --conf spark.sql.parquet.output.committer.class=org.apache.spark.internal.io.cloud.BindingParquetOutputCommitter
   # Iceberg over the Hive Metastore, with HadoopFileIO (§15.4.2).
