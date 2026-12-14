@@ -20,7 +20,7 @@ Each accepted decision gets its own file in this folder. Proposed decisions are 
 | 007 | Order by source version, never arrival time | Proposed |
 | 008 | Debezium JSON converter without Schema Registry in M4 | Proposed |
 | 009 | Custom YAML-driven DQ rules in PySpark | Proposed |
-| 010 | Trino first, HiveServer2 in M7; Hive Metastore as the Iceberg catalog | Proposed |
+| [010](ADR-010-trino-and-hive-metastore.md) | Trino first, HiveServer2 in M7; Hive Metastore 3.1.3 as the shared Iceberg catalog | **Accepted** (2026-12-14) |
 | 011 | Soft deletes in batch-ingested sources | Proposed |
 | 012 | Streaming job as a long-lived service, not an Airflow task | Proposed |
 | 013 | UTC, `DECIMAL(12,2)`, single currency | Proposed |
