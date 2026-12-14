@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.14, for review |
+| **Status** | Draft v0.15, for review |
 | **Date** | 2026-12-14 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
@@ -18,6 +18,7 @@
 | **Changes in v0.13** | **Claims now come through the API.** The extraction API is built (§4.5): keyset paging on `(updated_at, claim_id)`, an opaque cursor, `asOf`, the `extractor` key and a 10 requests/s limiter. §5.1 records the Python extractor's side: page size, window end from `updatedAt`, 429 and 5xx behaviour, resumable paging through `batch_runs.cursor`, and byte-identical `_raw_document` with the direct read. |
 | **Changes in v0.12** | **Recorded from the M2 external-ingestion build.** `kind: file` as a third contract kind, with no watermark and a logical primary key (§5.5, §11.1). The file job's rules: CSV only, exact header, identity by content checksum, whole-file validation with stable rejection codes, a `.reason.json` sidecar, and no watermark movement (§5.5). `_source_file` and `_file_checksum` as the two extra Bronze columns of a file source. |
 | **Changes in v0.14** | **Recorded from the M2 catalog and Silver build.** The Iceberg catalog is **Hive Metastore 3.1.3**, not 4.x: Iceberg's Hive client calls `get_table`, which Hive 4 removed (§15.4.2). The metastore holds an S3A key pair of its own (the maintenance component's), because it creates namespace directories itself. The Spark image as built: `spark-hadoop-cloud` for the S3A committer, Python 3.12 for driver and workers, the directory committer staging on local disk (§15.4.2). Silver as built (§7.2, §7.3): `silver.country_region`, runs and loaded batches tracked in `silver_runs` and `silver_batches`, one run id per attempt, rule counts taken before anything is written. Counted DQ checks take a `where` scope and never count a null key as a duplicate (§8.1). Measured catalog memory (§15.2). |
+| **Changes in v0.15** | **`gold.monthly_revenue_v2`: refunds are taken off once.** Silver holds a payment's current status, so a refunded payment is no longer `COMPLETED`; v1 read Q2 literally, left it out of gross and then subtracted it again. Q2 is restated for a current-state table and answered by v2; v1 stays published, unchanged, as §7.4 requires (§2.1, §7.4, §7.6). |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -99,7 +100,7 @@ The project is a **portfolio piece**. Every capability it claims must be backed 
 | # | Business question | Answered by | Key metric definition |
 |---|---|---|---|
 | Q1 | How many customers have active insurance policies? | `gold.customer_360`, `gold.policy_performance` | A customer is *active* if they have ≥ 1 policy with `status = 'ACTIVE'` and `start_date ≤ as_of_date ≤ end_date` |
-| Q2 | How much money did the company receive this month? | `gold.monthly_revenue` | Sum of `amount` for payments with `status = 'COMPLETED'`, grouped by the UTC month of `payment_date`, minus refunds in the same month |
+| Q2 | How much money did the company receive this month? | `gold.monthly_revenue_v2` | Sum of `amount` for payments received in the UTC month of `payment_date` (`status` `COMPLETED` or `REFUNDED`), minus the refunded ones among them. The source records no refund time, so a refund counts in the month its payment was received |
 | Q3 | Which types of insurance generate the most claims? | `gold.claims_analytics` | Claim count and claim amount by `policy_type` and month of `filed_at` |
 | Q4 | How long does it take to process a claim? | `gold.claims_analytics` | `processing_days = closed_at − filed_at`, where `closed_at` is the first time the claim reached `APPROVED`, `REJECTED` or `PAID`. Reported as average, p50 and p90 |
 | Q5 | Which customers have overdue payments? | `gold.payment_delinquency` | A payment is *overdue* if `status IN ('PENDING','FAILED')` and `due_date < as_of_date`. Grouped into buckets of 1–30, 31–60, 61–90 and 90+ days |
@@ -888,7 +889,8 @@ Every Gold dataset has an owner, a grain, a refresh schedule, a definition in th
 | Dataset | Grain | Key columns | Refresh | Partition |
 |---|---|---|---|---|
 | `gold.customer_360` | 1 row per customer | `customer_id`, `full_name`, `email_masked`, `country_code`, `region`, `active_policy_count`, `total_annual_premium`, `lifetime_paid`, `outstanding_amount`, `overdue_amount`, `claim_count`, `total_claimed`, `last_payment_at`, `is_active_customer` | Daily | none |
-| `gold.monthly_revenue` | Month × `policy_type` | `revenue_month`, `policy_type`, `completed_payment_count`, `gross_revenue`, `refunds`, `net_revenue` | Daily (current month recomputed; closed months frozen after reconciliation) | none |
+| `gold.monthly_revenue_v2` | Month × `policy_type` | `revenue_month`, `policy_type`, `completed_payment_count`, `gross_revenue`, `refunds`, `net_revenue` | Daily (current month recomputed; closed months frozen after reconciliation) | none |
+| `gold.monthly_revenue` (v1, superseded) | Month × `policy_type` | As v2, but `gross_revenue` counts `COMPLETED` payments only, so a refunded payment is subtracted without having been added | As v2 | none |
 | `gold.claims_analytics` | Month × `policy_type` × `claim_type` | `claim_count`, `total_claimed`, `total_approved`, `approval_rate`, `avg_processing_days`, `p50_processing_days`, `p90_processing_days`, `open_claims` | Daily | `filed_month` |
 | `gold.policy_performance` | Month × `policy_type` | `active_policies`, `new_policies`, `lapsed_policies`, `premium_written`, `claims_paid`, `loss_ratio` (= claims_paid / premium_earned). From M4, `new_policies` and `lapsed_policies` are counted from `silver.policy_events`, which captures *when* each transition happened rather than comparing daily snapshots | Daily | none |
 | `gold.payment_delinquency` | 1 row per overdue payment, as of a date | `as_of_date`, `customer_id`, `policy_id`, `payment_id`, `amount`, `days_overdue`, `aging_bucket` | Daily snapshot | `as_of_date` |
@@ -911,7 +913,7 @@ Gold builds **join across source systems**: customers ↔ policies ↔ payments 
 | Endpoint | Returns | Backed by |
 |---|---|---|
 | `GET /v1/customers/{id}/360` | One customer's Customer 360 record | `gold.customer_360` |
-| `GET /v1/revenue/monthly?from=&to=&policyType=` | Monthly revenue series | `gold.monthly_revenue` |
+| `GET /v1/revenue/monthly?from=&to=&policyType=` | Monthly revenue series | `gold.monthly_revenue_v2` |
 | `GET /v1/claims/analytics?month=&policyType=` | Claims KPIs | `gold.claims_analytics` |
 | `GET /v1/delinquency?asOf=&bucket=&page=` | Overdue payments, paged | `gold.payment_delinquency` |
 | `GET /v1/datasets` | Catalogue of Gold datasets: description, owner, freshness, version | Iceberg catalog + `platform_meta` |
