@@ -105,11 +105,7 @@ def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, ful
         raw = spark.read.parquet(*files)
         summary.rows_read = raw.count()
 
-        bronze = (
-            raw.transform(_deduplicate(contract))
-            .transform(spec.standardize)
-            .transform(_add_silver_columns(contract, spec))
-        )
+        bronze = prepare(spec, raw)
         rules = dq_rules.for_entity(spec.entity)
         checked = engine.with_checks(bronze, rules).cache()
         loaded = checked.count()
@@ -159,6 +155,18 @@ def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, ful
     finally:
         if "checked" in locals():
             checked.unpersist()
+
+
+def prepare(spec: EntitySpec, raw: DataFrame) -> DataFrame:
+    """Steps 3 and 4 for one entity: deduplicate on the key, standardize, add §7.1 columns.
+
+    It takes a frame, not files, so a test can feed the same rows in another physical order
+    and get the same result (§10.1, §18 M2: the shuffle-input test).
+    """
+    contract = contracts.load(spec.contract)
+    return (
+        raw.transform(_deduplicate(contract)).transform(spec.standardize).transform(_add_silver_columns(contract, spec))
+    )
 
 
 def _deduplicate(contract: Contract):
