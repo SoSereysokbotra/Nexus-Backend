@@ -11,13 +11,33 @@
 set -euo pipefail
 
 : "${S3_ENDPOINT:?S3_ENDPOINT is not set}"
-: "${S3_ACCESS_KEY_SPARK_BATCH:?S3_ACCESS_KEY_SPARK_BATCH is not set}"
-: "${S3_SECRET_KEY_SPARK_BATCH:?S3_SECRET_KEY_SPARK_BATCH is not set}"
 : "${BUCKET_BRONZE:?BUCKET_BRONZE is not set}"
 : "${BUCKET_SILVER:?BUCKET_SILVER is not set}"
 : "${BUCKET_GOLD:?BUCKET_GOLD is not set}"
 : "${BUCKET_PLATFORM:?BUCKET_PLATFORM is not set}"
 : "${HIVE_METASTORE_URI:?HIVE_METASTORE_URI is not set}"
+
+# Default is the Spark batch role; streaming and maintenance jobs pass their own least-privilege
+# component keys (§6.1, ADR-024).
+ROLE="${SPARK_STORAGE_ROLE:-BATCH}"
+case "$ROLE" in
+  BATCH)
+    S3_ACCESS_KEY="${S3_ACCESS_KEY_SPARK_BATCH:?S3_ACCESS_KEY_SPARK_BATCH is not set}"
+    S3_SECRET_KEY="${S3_SECRET_KEY_SPARK_BATCH:?S3_SECRET_KEY_SPARK_BATCH is not set}"
+    ;;
+  STREAMING)
+    S3_ACCESS_KEY="${S3_ACCESS_KEY_SPARK_STREAMING:?S3_ACCESS_KEY_SPARK_STREAMING is not set}"
+    S3_SECRET_KEY="${S3_SECRET_KEY_SPARK_STREAMING:?S3_SECRET_KEY_SPARK_STREAMING is not set}"
+    ;;
+  MAINTENANCE)
+    S3_ACCESS_KEY="${S3_ACCESS_KEY_MAINTENANCE:?S3_ACCESS_KEY_MAINTENANCE is not set}"
+    S3_SECRET_KEY="${S3_SECRET_KEY_MAINTENANCE:?S3_SECRET_KEY_MAINTENANCE is not set}"
+    ;;
+  *)
+    echo "Unknown SPARK_STORAGE_ROLE: $ROLE (expected BATCH, STREAMING or MAINTENANCE)" >&2
+    exit 1
+    ;;
+esac
 
 MASTER="${SPARK_MASTER:-local[2]}"
 DRIVER_MEMORY="${SPARK_DRIVER_MEMORY:-1g}"
@@ -44,8 +64,8 @@ common=(
   --conf spark.hadoop.fs.s3a.endpoint.region="${S3_REGION:-us-east-1}"
   --conf spark.hadoop.fs.s3a.path.style.access=true
   --conf spark.hadoop.fs.s3a.connection.ssl.enabled=false
-  --conf spark.hadoop.fs.s3a.access.key="$S3_ACCESS_KEY_SPARK_BATCH"
-  --conf spark.hadoop.fs.s3a.secret.key="$S3_SECRET_KEY_SPARK_BATCH"
+  --conf spark.hadoop.fs.s3a.access.key="$S3_ACCESS_KEY"
+  --conf spark.hadoop.fs.s3a.secret.key="$S3_SECRET_KEY"
   --conf spark.hadoop.fs.s3a.aws.credentials.provider=org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider
   # The magic committer (M3): tasks upload straight to the bucket as uncompleted multipart
   # uploads and record them in the bucket too, and the job commit completes them. The

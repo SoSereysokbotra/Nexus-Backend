@@ -21,6 +21,8 @@ ARG ICEBERG_VERSION=1.12.0
 ARG SPARK_VERSION=4.1.4
 ARG SPARK_SERIES=4.1
 ARG SCALA_VERSION=2.13
+ARG KAFKA_CLIENTS_VERSION=3.9.1
+ARG COMMONS_POOL2_VERSION=2.12.1
 
 USER root
 
@@ -42,6 +44,14 @@ RUN set -eux; \
           "iceberg-spark-runtime-${SPARK_SERIES}_${SCALA_VERSION}-${ICEBERG_VERSION}.jar"; \
     fetch "$maven/org/apache/spark/spark-hadoop-cloud_${SCALA_VERSION}/${SPARK_VERSION}/spark-hadoop-cloud_${SCALA_VERSION}-${SPARK_VERSION}.jar" \
           "spark-hadoop-cloud_${SCALA_VERSION}-${SPARK_VERSION}.jar"; \
+    fetch "$maven/org/apache/spark/spark-sql-kafka-0-10_${SCALA_VERSION}/${SPARK_VERSION}/spark-sql-kafka-0-10_${SCALA_VERSION}-${SPARK_VERSION}.jar" \
+          "spark-sql-kafka-0-10_${SCALA_VERSION}-${SPARK_VERSION}.jar"; \
+    fetch "$maven/org/apache/spark/spark-token-provider-kafka-0-10_${SCALA_VERSION}/${SPARK_VERSION}/spark-token-provider-kafka-0-10_${SCALA_VERSION}-${SPARK_VERSION}.jar" \
+          "spark-token-provider-kafka-0-10_${SCALA_VERSION}-${SPARK_VERSION}.jar"; \
+    fetch "$maven/org/apache/kafka/kafka-clients/${KAFKA_CLIENTS_VERSION}/kafka-clients-${KAFKA_CLIENTS_VERSION}.jar" \
+          "kafka-clients-${KAFKA_CLIENTS_VERSION}.jar"; \
+    fetch "$maven/org/apache/commons/commons-pool2/${COMMONS_POOL2_VERSION}/commons-pool2-${COMMONS_POOL2_VERSION}.jar" \
+          "commons-pool2-${COMMONS_POOL2_VERSION}.jar"; \
     chmod 644 /opt/spark/jars/*.jar
 
 # Python 3.12, the project's version (pyproject.toml `requires-python`). The base image ships
