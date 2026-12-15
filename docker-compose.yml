@@ -14,3 +14,4 @@ include:
   - infrastructure/compose/catalog.yml
   - infrastructure/compose/spark.yml
   - infrastructure/compose/query.yml
+  - infrastructure/compose/streaming.yml

@@ -53,4 +53,17 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_role" IN SCHEMA public
 ALTER ROLE :"extract_role" SET default_transaction_read_only = on;
 SQL
 
+# Optional Debezium replication role on CDC-enabled databases (policy_db, payment_db; spec §13).
+# Table-level SELECT grants (payments / outbox only) and publications are applied by
+# scripts/init_cdc.py after Flyway creates the tables.
+if [[ -n "${EDL_DEBEZIUM_PASSWORD:-}" ]]; then
+  psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+    -v db="$POSTGRES_DB" -v dbz_pw="$EDL_DEBEZIUM_PASSWORD" <<'SQL'
+CREATE ROLE debezium LOGIN REPLICATION PASSWORD :'dbz_pw';
+GRANT CONNECT ON DATABASE :"db" TO debezium;
+GRANT USAGE ON SCHEMA public TO debezium;
+ALTER ROLE debezium SET default_transaction_read_only = on;
+SQL
+fi
+
 echo "edl: created roles ${EDL_ROLE_PREFIX}_owner, ${EDL_ROLE_PREFIX}_app, ${EDL_ROLE_PREFIX}_extract in ${POSTGRES_DB}"

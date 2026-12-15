@@ -1,0 +1,29 @@
+{
+  "name": "payments-cdc",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    "database.hostname": "payment-db",
+    "database.port": "5432",
+    "database.user": "debezium",
+    "database.password": "${env:DEBEZIUM_DB_PASSWORD}",
+    "database.dbname": "payment_db",
+    "topic.prefix": "nexus.payment_db",
+    "table.include.list": "public.payments",
+    "plugin.name": "pgoutput",
+    "slot.name": "debezium_payments_slot",
+    "publication.name": "dbz_payments_pub",
+    "publication.autocreate.mode": "disabled",
+    "snapshot.mode": "initial",
+    "decimal.handling.mode": "string",
+    "tombstones.on.delete": "false",
+    "heartbeat.interval.ms": "10000",
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "false",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false",
+    "errors.tolerance": "none",
+    "errors.log.enable": "true",
+    "errors.log.include.messages": "false"
+  }
+}

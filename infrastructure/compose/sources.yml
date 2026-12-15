@@ -64,6 +64,7 @@ services:
       EDL_OWNER_PASSWORD: ${POLICY_DB_OWNER_PASSWORD:?set it in .env}
       EDL_APP_PASSWORD: ${POLICY_DB_APP_PASSWORD:?set it in .env}
       EDL_EXTRACT_PASSWORD: ${POLICY_DB_EXTRACT_PASSWORD:?set it in .env}
+      EDL_DEBEZIUM_PASSWORD: ${DEBEZIUM_DB_PASSWORD:?set it in .env}
     ports:
       - "127.0.0.1:${POLICY_DB_HOST_PORT:-5434}:5432"
     volumes:
@@ -81,6 +82,7 @@ services:
       EDL_OWNER_PASSWORD: ${PAYMENT_DB_OWNER_PASSWORD:?set it in .env}
       EDL_APP_PASSWORD: ${PAYMENT_DB_APP_PASSWORD:?set it in .env}
       EDL_EXTRACT_PASSWORD: ${PAYMENT_DB_EXTRACT_PASSWORD:?set it in .env}
+      EDL_DEBEZIUM_PASSWORD: ${DEBEZIUM_DB_PASSWORD:?set it in .env}
     ports:
       - "127.0.0.1:${PAYMENT_DB_HOST_PORT:-5435}:5432"
     volumes:

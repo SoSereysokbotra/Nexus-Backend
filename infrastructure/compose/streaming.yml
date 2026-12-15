@@ -1,0 +1,141 @@
+# Kafka (KRaft) + Kafka Connect (Debezium) + Spark streaming services (spec §5.2, §15.2).
+# Included by the root docker-compose.yml.
+#
+# Start the streaming broker and Connect runtime alongside sources, apps, lake and catalog:
+#     docker compose --profile lake --profile sources --profile apps --profile catalog --profile streaming up -d --wait
+#     uv run python scripts/init_cdc.py
+#
+# Long-lived Spark Structured Streaming jobs (stream-payments-cdc, stream-policy-events) can be
+# started via the `streaming-jobs` profile, or launched on demand in tests/demos.
+
+x-spark-streaming-job: &spark-streaming-job
+  image: edl/spark:dev
+  profiles: ["streaming-jobs"]
+  working_dir: /opt/edl
+  environment: &spark-streaming-env
+    S3_ENDPOINT: ${S3_ENDPOINT:?set it in .env}
+    S3_REGION: ${S3_REGION:-us-east-1}
+    SPARK_STORAGE_ROLE: STREAMING
+    S3_ACCESS_KEY_SPARK_BATCH: ${S3_ACCESS_KEY_SPARK_BATCH:?set it in .env}
+    S3_SECRET_KEY_SPARK_BATCH: ${S3_SECRET_KEY_SPARK_BATCH:?set it in .env}
+    S3_ACCESS_KEY_SPARK_STREAMING: ${S3_ACCESS_KEY_SPARK_STREAMING:?set it in .env}
+    S3_SECRET_KEY_SPARK_STREAMING: ${S3_SECRET_KEY_SPARK_STREAMING:?set it in .env}
+    S3_ACCESS_KEY_MAINTENANCE: ${S3_ACCESS_KEY_MAINTENANCE:?set it in .env}
+    S3_SECRET_KEY_MAINTENANCE: ${S3_SECRET_KEY_MAINTENANCE:?set it in .env}
+    BUCKET_LANDING: ${BUCKET_LANDING:?set it in .env}
+    BUCKET_BRONZE: ${BUCKET_BRONZE:?set it in .env}
+    BUCKET_SILVER: ${BUCKET_SILVER:?set it in .env}
+    BUCKET_GOLD: ${BUCKET_GOLD:?set it in .env}
+    BUCKET_PLATFORM: ${BUCKET_PLATFORM:?set it in .env}
+    HIVE_METASTORE_URI: ${HIVE_METASTORE_URI:-thrift://hive-metastore:9083}
+    SPARK_MASTER: ${SPARK_STREAMING_MASTER:-local[2]}
+    SPARK_DRIVER_MEMORY: ${SPARK_STREAMING_DRIVER_MEMORY:-768m}
+    SPARK_EXECUTOR_MEMORY: ${SPARK_STREAMING_EXECUTOR_MEMORY:-768m}
+    # A micro-batch is small and runs on two local cores; more partitions are only more tasks.
+    SPARK_SHUFFLE_PARTITIONS: ${SPARK_STREAMING_SHUFFLE_PARTITIONS:-2}
+    PLATFORM_DB_HOST: platform-meta-db
+    PLATFORM_DB_HOST_PORT: "5432"
+    PLATFORM_DB_APP_PASSWORD: ${PLATFORM_DB_APP_PASSWORD:?set it in .env}
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    STREAMING_TRIGGER_SECONDS: ${STREAMING_TRIGGER_SECONDS:-15}
+    PYTHONPATH: /opt/edl
+  volumes:
+    - ../..:/opt/edl:ro
+    - spark-events:/tmp/spark-events
+  mem_limit: 1024m
+  restart: unless-stopped
+
+services:
+  kafka:
+    # Pinned by tag AND digest (infrastructure/VERSIONS.md). Single-node KRaft (no ZooKeeper).
+    image: apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed
+    profiles: ["streaming"]
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      CLUSTER_ID: "Mk3OEYBSD3T2WZVWVK0A5g"
+      KAFKA_LISTENERS: "PLAINTEXT://0.0.0.0:9092,EXTERNAL://0.0.0.0:19092,CONTROLLER://0.0.0.0:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092,EXTERNAL://127.0.0.1:${KAFKA_HOST_PORT:-9092}"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      # §5.2: payments topic has 3 partitions; §6.6: 7-day retention (168 hours).
+      KAFKA_NUM_PARTITIONS: "3"
+      KAFKA_LOG_RETENTION_HOURS: "168"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+    ports:
+      - "127.0.0.1:${KAFKA_HOST_PORT:-9092}:19092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    mem_limit: 768m
+    restart: unless-stopped
+
+  kafka-connect:
+    # Pinned by tag AND digest (infrastructure/VERSIONS.md). Ships Postgres connector + EventRouter.
+    image: quay.io/debezium/connect:3.1.3.Final@sha256:744082a865f582295ce304e0ad36643210ca5d34dae5b388de5c30fdde991fc8
+    profiles: ["streaming"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      BOOTSTRAP_SERVERS: "kafka:9092"
+      GROUP_ID: "edl-connect"
+      CONFIG_STORAGE_TOPIC: "_edl_connect_configs"
+      OFFSET_STORAGE_TOPIC: "_edl_connect_offsets"
+      STATUS_STORAGE_TOPIC: "_edl_connect_statuses"
+      CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      KEY_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
+      VALUE_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_CONFIG_PROVIDERS: "env"
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: "org.apache.kafka.common.config.provider.EnvVarConfigProvider"
+      DEBEZIUM_DB_PASSWORD: ${DEBEZIUM_DB_PASSWORD:?set it in .env}
+      ENABLE_DEBEZIUM_SCRIPTING: "false"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+      HEAP_OPTS: "-Xms256m -Xmx512m"
+    ports:
+      # 8083 is payment-service on host; Connect publishes REST API on 8086 locally.
+      - "127.0.0.1:${KAFKA_CONNECT_HOST_PORT:-8086}:8083"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8083/connectors >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    mem_limit: 768m
+    restart: unless-stopped
+
+  stream-payments-cdc:
+    <<: *spark-streaming-job
+    command: ["/opt/edl/processing/streaming/stream_payments_cdc.py"]
+    depends_on:
+      kafka-connect:
+        condition: service_healthy
+
+  stream-policy-events:
+    <<: *spark-streaming-job
+    command: ["/opt/edl/processing/streaming/stream_policy_events.py"]
+    depends_on:
+      kafka-connect:
+        condition: service_healthy
+
+volumes:
+  kafka-data:
