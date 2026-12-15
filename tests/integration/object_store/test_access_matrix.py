@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 from botocore.exceptions import ClientError
-from conftest import MATRIX, component_client, make_client
+from s3_helpers import MATRIX, component_client, make_client
 
 pytestmark = pytest.mark.integration
 
