@@ -66,12 +66,22 @@ def share(value: str) -> float:
 
 
 def publish(
-    dataset: ModuleType, *, spark: SparkSession, metadata: MetadataStore, max_error_rate: float, as_of: date
+    dataset: ModuleType,
+    *,
+    spark: SparkSession,
+    metadata: MetadataStore,
+    max_error_rate: float,
+    as_of: date,
+    full: bool = False,
 ) -> dict:
     """Gates, rebuilds and publishes one dataset; returns the job's summary line."""
     rates = gate.check(metadata, dataset.INPUTS, threshold=max_error_rate)
 
-    rows, excluded = dataset.frame(spark, as_of)
+    rows, excluded = (
+        dataset.frame(spark, as_of, full=full)
+        if getattr(dataset, "FREEZES_CLOSED", False)
+        else dataset.frame(spark, as_of)
+    )
     columns = [name for name, _ in dataset.COLUMNS]
     rows = rows.select(*columns).cache()
     try:
@@ -125,6 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     as_of = args.as_of or datetime.now(UTC).date()
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="recompute closed months too (monthly_revenue_v2 freezes prior published months by default)",
+    )
     names = list(DATASETS) if args.dataset == "all" else [args.dataset]
 
     spark = SparkSession.builder.appName(f"edl-publish-{args.dataset}").getOrCreate()
@@ -135,7 +150,12 @@ def main(argv: list[str] | None = None) -> int:
         for name in names:
             try:
                 summary = publish(
-                    DATASETS[name], spark=spark, metadata=metadata, max_error_rate=args.max_error_rate, as_of=as_of
+                    DATASETS[name],
+                    spark=spark,
+                    metadata=metadata,
+                    max_error_rate=args.max_error_rate,
+                    as_of=as_of,
+                    full=args.full,
                 )
             except gate.GateError as err:
                 failed = True

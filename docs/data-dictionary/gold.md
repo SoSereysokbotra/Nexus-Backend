@@ -43,7 +43,7 @@ Every dataset is published the same way, by `processing/gold/build.py --dataset 
 | Partitioning | none (one row per month and type, a few hundred rows) |
 | Inputs | `silver.payments`, `silver.policies` |
 | Built by | `processing/gold/build.py --dataset monthly_revenue_v2`; the definition is in `processing/gold/monthly_revenue_v2.py` |
-| Refresh | On demand for now: every run recomputes all months. Daily scheduling arrives with Airflow (M5). |
+| Refresh | On demand (`processing/gold/build.py`): recomputes current/unpublished months and preserves previously published closed months before `as_of`'s month (`--full` recomputes all months). Daily scheduling arrives with Airflow (M5). |
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -82,11 +82,6 @@ Every dataset is published the same way, by `processing/gold/build.py --dataset 
 
 The job's summary line reports the rows written, the excluded payments and each input's gate
 rate.
-
-### Not built yet
-
-The spec (§7.4) wants closed months frozen after reconciliation, so a late correction does not
-change a month that was already reported. Today every run recomputes every month.
 
 ## `gold.customer_360`
 
