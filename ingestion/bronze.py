@@ -166,15 +166,23 @@ class BatchWriter:
         if leftovers:
             self.store.delete(leftovers)
 
-    def adopt_staging(self) -> bool:
+    def adopt_staging(self, *, expected_parts: int | None = None) -> bool:
         """Carry on a batch whose earlier attempt was interrupted, instead of starting over.
 
         Used with a resumable source (an API that pages, §5.1): the files of the pages that were
-        already written stay, their rows and bytes are counted from the files themselves, and
-        :meth:`stage` continues the part numbering after them. Returns False, and changes
-        nothing, when there is nothing to continue.
+        already checkpointed stay (any trailing uncommitted parts past ``expected_parts`` are
+        discarded), their rows and bytes are counted from the files themselves, and :meth:`stage`
+        continues the part numbering after them. Returns False, and changes nothing, when there
+        is nothing to continue.
         """
         keys = [key for key in self.store.list(staging_prefix(self.batch_id)) if key.endswith(".parquet")]
+        if expected_parts is not None:
+            if len(keys) < expected_parts:
+                return False
+            extra = keys[expected_parts:]
+            if extra:
+                self.store.delete(extra)
+            keys = keys[:expected_parts]
         if not keys:
             return False
         for key in keys:
@@ -216,8 +224,9 @@ class BatchWriter:
         stale = [key for key in self.store.list(prefix) if key not in set(published)]
         if stale:
             self.store.delete(stale)
-        if self.staged:
-            self.store.delete(self.staged)
+        leftovers = self.store.list(staging_prefix(self.batch_id))
+        if leftovers:
+            self.store.delete(leftovers)
         return published
 
     def _table(self, rows: Sequence[Mapping[str, Any]]) -> pa.Table:

@@ -326,6 +326,78 @@ def test_a_plain_source_does_not_touch_the_cursor(contract, object_store):
     assert "cursor" not in metadata.batches[result.batch_id]
 
 
+def test_crash_after_staging_before_on_cursor_discards_uncommitted_part(contract, object_store):
+    class InterruptedPagingSource(PagingSource):
+        def read(self, window, chunk_size):
+            self.reads.append(self.cursor)
+            start = int(self.cursor[1:]) + 1 if self.cursor else 0
+            for index in range(start, len(self.pages)):
+                yield self.pages[index]
+                if index == 1 and self.fail_on_page == 1:
+                    self.fail_on_page = None
+                    raise ConnectionError("lost connection after stage before on_cursor")
+                if self.on_cursor is not None:
+                    self.on_cursor(f"p{index}")
+
+    metadata = FakeMetadata()
+    source = InterruptedPagingSource([ROWS[0:2], ROWS[2:4], ROWS[4:5]], fail_on_page=1)
+    result = extractor(metadata, object_store).run(contract, source, window=Window(T0, NOW))
+
+    assert result.status == "COMMITTED"
+    assert result.attempts == 2
+    assert source.reads == [None, "p0"]
+    assert result.rows == 5
+    rows = [row for key in result.files for row in pq.read_table(io.BytesIO(object_store.get(key))).to_pylist()]
+    assert sorted(row["customer_id"] for row in rows) == [1, 2, 3, 4, 5]
+
+
+def test_crash_after_checkpoint_before_db_cursor_resumes_cleanly(contract, object_store):
+    class CrashBeforeCursorMetadata(FakeMetadata):
+        def __init__(self) -> None:
+            super().__init__()
+            self._fail_once = True
+
+        def set_cursor(self, batch_id, cursor):
+            if self._fail_once and cursor == "p1":
+                self._fail_once = False
+                raise ConnectionError("lost metadata db before saving cursor")
+            super().set_cursor(batch_id, cursor)
+
+    metadata = CrashBeforeCursorMetadata()
+    source = PagingSource([ROWS[0:2], ROWS[2:4], ROWS[4:5]])
+    result = extractor(metadata, object_store).run(contract, source, window=Window(T0, NOW))
+
+    assert result.status == "COMMITTED"
+    assert result.attempts == 2
+    assert source.reads == [None, "p1"]
+    assert result.rows == 5
+    rows = [row for key in result.files for row in pq.read_table(io.BytesIO(object_store.get(key))).to_pylist()]
+    assert sorted(row["customer_id"] for row in rows) == [1, 2, 3, 4, 5]
+
+
+def test_publish_retry_after_all_pages_staged_skips_rereading_and_avoids_duplicates(contract, object_store):
+    metadata = FakeMetadata()
+    source = PagingSource([ROWS[0:2], ROWS[2:5]])
+    original_copy = object_store.copy
+    failed_once = {"done": False}
+
+    def fail_first_publish(src, dst):
+        if not failed_once["done"] and "part-00001" in dst:
+            failed_once["done"] = True
+            raise ConnectionError("transient S3 error during publish")
+        original_copy(src, dst)
+
+    object_store.copy = fail_first_publish
+    result = extractor(metadata, object_store).run(contract, source, window=Window(T0, NOW))
+
+    assert result.status == "COMMITTED"
+    assert result.attempts == 2
+    assert source.reads == [None], "all pages were already staged before publish failed"
+    assert result.rows == 5
+    rows = [row for key in result.files for row in pq.read_table(io.BytesIO(object_store.get(key))).to_pylist()]
+    assert sorted(row["customer_id"] for row in rows) == [1, 2, 3, 4, 5]
+
+
 # --------------------------------------------------------------- CLI arguments
 
 

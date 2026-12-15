@@ -39,7 +39,7 @@ from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, Endp
 from pymongo.errors import ConnectionFailure
 
 from ingestion import contracts, sources
-from ingestion.bronze import BatchWriter
+from ingestion.bronze import BatchWriter, staging_prefix
 from ingestion.contracts import Contract
 from ingestion.metadata.store import HISTORY_START, BatchSpec, MetadataStore
 from ingestion.objectstore import ObjectStore, S3ObjectStore
@@ -186,9 +186,18 @@ class Extractor:
         started = self.metadata.start(spec, contract_version=contract.version, pipeline_run_id=pipeline_run_id)
         try:
             writer = BatchWriter(self.objects, contract, spec.batch_id, started.ingested_at)
-            self._prepare(source, spec, writer)
-            for chunk in source.read(window, self.chunk_size):
-                writer.stage(chunk)
+            complete = self._prepare(source, spec, writer)
+            if not complete:
+                for chunk in source.read(window, self.chunk_size):
+                    writer.stage(chunk)
+                if isinstance(source, sources.Resumable):
+                    _write_checkpoint(
+                        self.objects,
+                        spec.batch_id,
+                        cursor=self.metadata.resume_cursor(spec.batch_id),
+                        parts=len(writer.staged),
+                        complete=True,
+                    )
             files = writer.publish()
             self.metadata.commit(spec, row_count=writer.rows, files=files, bytes_written=writer.bytes)
         except BaseException as err:
@@ -202,26 +211,72 @@ class Extractor:
         result.status, result.rows, result.bytes, result.files = "COMMITTED", writer.rows, writer.bytes, files
         result.lag_s = round((datetime.now(UTC) - window.end).total_seconds(), 3)
 
-    def _prepare(self, source: Source, spec: BatchSpec, writer: BatchWriter) -> None:
+    def _prepare(self, source: Source, spec: BatchSpec, writer: BatchWriter) -> bool:
         """Gets staging and the source ready for this attempt (§5.1 API extraction).
 
         A plain source rewrites the batch from the beginning, so staging is cleared. A resumable
-        source that stored a cursor and whose staged pages survived continues after them: only
-        the pages after the cursor are read again, so the batch's content is the same as if it
-        had never been interrupted, and its row count still covers every page.
+        source checks the staging checkpoint so only already-checkpointed parts are adopted and
+        trailing uncommitted parts from a partial failure are discarded; if all pages were already
+        staged before a publish/commit failure, reading is skipped. Returns whether reading is
+        already complete.
         """
         if not isinstance(source, sources.Resumable):
             writer.reset_staging()
-            return
-        cursor = self.metadata.resume_cursor(spec.batch_id)
-        resumed = cursor is not None and writer.adopt_staging()
+            return False
+        checkpoint = _read_checkpoint(self.objects, spec.batch_id)
+        cursor: str | None = None
+        resumed = False
+        if checkpoint is not None:
+            parts = checkpoint.get("parts")
+            if isinstance(parts, int) and not isinstance(parts, bool):
+                if checkpoint.get("complete") and (parts == 0 or writer.adopt_staging(expected_parts=parts)):
+                    if parts == 0:
+                        writer.reset_staging()
+                    return True
+                ckpt_cursor = checkpoint.get("cursor")
+                if isinstance(ckpt_cursor, str) and writer.adopt_staging(expected_parts=parts):
+                    cursor = ckpt_cursor
+                    resumed = True
+                    if self.metadata.resume_cursor(spec.batch_id) != cursor:
+                        self.metadata.set_cursor(spec.batch_id, cursor)
         if not resumed:
             self.metadata.set_cursor(spec.batch_id, None)
             writer.reset_staging()
         source.resume(cursor if resumed else None)
-        source.on_cursor = lambda value: self.metadata.set_cursor(spec.batch_id, value)
+
+        def save_cursor(value: str) -> None:
+            _write_checkpoint(self.objects, spec.batch_id, cursor=value, parts=len(writer.staged), complete=False)
+            self.metadata.set_cursor(spec.batch_id, value)
+
+        source.on_cursor = save_cursor
         if resumed:
             log.info("%s: resuming batch %s after its stored cursor", spec.source_entity, spec.batch_id)
+        return False
+
+
+_CHECKPOINT_FILE = "_checkpoint.json"
+
+
+def _checkpoint_key(batch_id_value: str) -> str:
+    return staging_prefix(batch_id_value) + _CHECKPOINT_FILE
+
+
+def _read_checkpoint(objects: ObjectStore, batch_id_value: str) -> dict[str, object] | None:
+    key = _checkpoint_key(batch_id_value)
+    if key not in objects.list(staging_prefix(batch_id_value)):
+        return None
+    try:
+        loaded = json.loads(objects.get(key).decode())
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def _write_checkpoint(
+    objects: ObjectStore, batch_id_value: str, *, cursor: str | None, parts: int, complete: bool
+) -> None:
+    payload = json.dumps({"cursor": cursor, "parts": parts, "complete": complete}, separators=(",", ":")).encode()
+    objects.put(_checkpoint_key(batch_id_value), payload)
 
 
 def _as_utc(value: datetime) -> datetime:

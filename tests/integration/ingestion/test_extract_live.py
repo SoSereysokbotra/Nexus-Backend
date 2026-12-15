@@ -109,14 +109,16 @@ def random_window(days: int = 28) -> Window:
 
 
 def count_in_source(contract: contracts.Contract, window: Window) -> int:
-    source = sources.for_contract(contract)
-    if isinstance(source, sources.MongoSource):
+    if contract.is_document:
+        mongo = sources.MongoSource(contract)
         try:
-            return source.client[source.DATABASE][contract.source_entity].count_documents(
+            return mongo.client[mongo.DATABASE][contract.source_entity].count_documents(
                 {contract.watermark: {"$gte": window.start, "$lt": window.end}}
             )
         finally:
-            source.close()
+            mongo.close()
+    source = sources.for_contract(contract)
+    assert isinstance(source, sources.PostgresSource)
     with source.connect(autocommit=True) as conn:
         return conn.execute(
             f"SELECT count(*) FROM {contract.source_entity} "
@@ -135,7 +137,7 @@ def run(metadata, objects, name: str, window: Window | None = None, **kwargs) ->
     try:
         return extract.Extractor(metadata, objects, **kwargs).run(contract, source, window=window)
     finally:
-        if isinstance(source, sources.MongoSource):
+        if isinstance(source, (sources.MongoSource, sources.ClaimsApiSource)):
             source.close()
 
 
@@ -166,7 +168,7 @@ def test_postgres_contract_matches_the_source_table(name):
 def test_claims_contract_matches_the_documents():
     sources.load_env()
     contract = contracts.load("claims.claims")
-    source = sources.for_contract(contract)
+    source = sources.MongoSource(contract)
     try:
         documents = list(source.client[source.DATABASE][contract.source_entity].aggregate([{"$sample": {"size": 200}}]))
     finally:
@@ -276,6 +278,88 @@ def test_killing_an_extractor_mid_run_commits_nothing(metadata, objects, replays
 
 
 def test_an_incremental_run_after_a_change_picks_up_only_changed_rows(metadata, objects):
+def test_killing_claims_extractor_mid_run_resumes_from_stored_cursor(metadata, objects, replays):
+    """§18 M2: killing the Claims API extractor mid-run and retrying resumes from the cursor with no duplicates."""
+    contract = contracts.load("claims.claims")
+    window = random_window(days=180)
+    batch_id = extract.batch_id(contract.source_system, contract.source_entity, window)
+    replays.append(batch_id)
+    staging = bronze.staging_prefix(batch_id)
+
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "ingestion.extract",
+            contract.name,
+            "--chunk-size",
+            "20",
+            "--window-start",
+            extract._iso(window.start),
+            "--window-end",
+            extract._iso(window.end),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={**os.environ, "CLAIMS_SOURCE": "api"},
+    )
+    try:
+        deadline = time.monotonic() + 60
+        while (
+            metadata.resume_cursor(batch_id) is None
+            or len([k for k in objects.list(staging) if k.endswith(".parquet")]) < 2
+        ):
+            assert process.poll() is None, "the claims extractor ended before advancing its cursor"
+            assert time.monotonic() < deadline, "the claims extractor never advanced its cursor"
+            time.sleep(0.05)
+        process.kill()
+    finally:
+        process.wait(timeout=30)
+
+    saved_cursor = metadata.resume_cursor(batch_id)
+    assert saved_cursor is not None
+    assert metadata.batch(batch_id).status == "RUNNING"
+
+    # Retrying adopts staged parts up to the checkpoint and finishes with exact source row count.
+    api_source = sources.ClaimsApiSource.from_env(contract, page_size=20)
+    try:
+        result = extract.Extractor(metadata, objects, chunk_size=20).run(contract, api_source, window=window)
+    finally:
+        api_source.close()
+    assert (result.batch_id, result.status) == (batch_id, "COMMITTED")
+    expected_rows = count_in_source(contract, window)
+    assert result.rows == expected_rows
+    claim_ids = [row["claim_id"] for table in read_batch(objects, result.files) for row in table.to_pylist()]
+    assert len(claim_ids) == expected_rows
+    assert len(set(claim_ids)) == expected_rows
+
+
+def test_throttled_claims_api_completes_under_429(metadata, objects, replays):
+    """§18 M2: forcing the extractor past claims-service's 10 req/s limit hits 429 and still completes."""
+    contract = contracts.load("claims.claims")
+    window = random_window(days=365)
+    source = sources.ClaimsApiSource.from_env(contract, page_size=10, min_interval_s=0.0)
+    statuses: list[int] = []
+    client = source._http()
+    original_get = client.get
+
+    def tracking_get(*args, **kwargs):
+        response = original_get(*args, **kwargs)
+        statuses.append(response.status_code)
+        return response
+
+    client.get = tracking_get  # type: ignore[method-assign]
+    try:
+        result = extract.Extractor(metadata, objects, chunk_size=10).run(contract, source, window=window)
+    finally:
+        source.close()
+
+    replays.append(result.batch_id)
+    assert result.status == "COMMITTED"
+    assert 429 in statuses, f"expected live 429 rate-limit responses, saw {statuses}"
+    assert result.rows == count_in_source(contract, window)
+
+
     """Uses the real crm.customers watermark, like a scheduled run would."""
     contract = contracts.load("crm.customers")
     caught_up = run(metadata, objects, contract.name)
