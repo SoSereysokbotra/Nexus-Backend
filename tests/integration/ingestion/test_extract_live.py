@@ -243,6 +243,7 @@ def test_killing_an_extractor_mid_run_commits_nothing(metadata, objects, replays
             "-m",
             "ingestion.extract",
             contract.name,
+            "--allow-disabled",  # payments are streamed from M4; the batch path stays for replays (§3.3)
             "--chunk-size",
             "100",
             "--window-start",
@@ -277,7 +278,6 @@ def test_killing_an_extractor_mid_run_commits_nothing(metadata, objects, replays
     assert objects.list(staging) == []
 
 
-def test_an_incremental_run_after_a_change_picks_up_only_changed_rows(metadata, objects):
 def test_killing_claims_extractor_mid_run_resumes_from_stored_cursor(metadata, objects, replays):
     """§18 M2: killing the Claims API extractor mid-run and retrying resumes from the cursor with no duplicates."""
     contract = contracts.load("claims.claims")
@@ -360,6 +360,7 @@ def test_throttled_claims_api_completes_under_429(metadata, objects, replays):
     assert result.rows == count_in_source(contract, window)
 
 
+def test_an_incremental_run_after_a_change_picks_up_only_changed_rows(metadata, objects):
     """Uses the real crm.customers watermark, like a scheduled run would."""
     contract = contracts.load("crm.customers")
     caught_up = run(metadata, objects, contract.name)

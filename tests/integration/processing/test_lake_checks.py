@@ -54,6 +54,6 @@ def test_the_silver_merge_is_idempotent_and_order_independent():
 
     # Two tables, each judged on the rebuild, the second rebuild, the reverse order and a shuffle.
     names = {check["check"] for check in checks}
-    for table in ("payments", "claims"):
+    for table in ("policies", "claims"):  # payments are streamed from M4: a batch rebuild would undo CDC rows
         for suffix in ("rebuild-equals-incremental", "merge-idempotent", "reverse-apply-order", "shuffle-input"):
             assert f"{table}/{suffix}" in names, f"no {suffix} check for {table}"

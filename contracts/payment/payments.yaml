@@ -7,9 +7,11 @@ contract: payment.payments
 version: 1
 source_system: payment
 source_entity: payments
+batch_enabled: false
 description: >-
   One row per billed instalment and its settlement. The highest-volume table: continuous
-  inserts and PENDING -> COMPLETED / FAILED transitions.
+  inserts and PENDING -> COMPLETED / FAILED transitions. Batch extraction is disabled from M4
+  in favour of Debezium table CDC (§3.3).
 
 primary_key: [payment_id]
 watermark: updated_at

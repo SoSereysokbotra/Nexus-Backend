@@ -178,11 +178,11 @@ def test_the_committed_catalog_loads():
 
 
 def test_the_committed_catalog_covers_the_silver_entities():
-    """Every Silver table of M2 has a rule file, and every rule belongs to its own entity."""
+    """Every Silver table of M2/M4 has a rule file, and every rule belongs to its own entity."""
     catalog = rules.load_all()
-    assert {"claims", "customers", "country_region", "payments", "policies"} <= set(catalog)
+    assert {"claims", "customers", "country_region", "payments", "policies", "policy_events"} <= set(catalog)
     ids = {rule.id for entity_rules in catalog.values() for rule in entity_rules}
-    assert {"POL-001", "POL-004", "PAY-001", "PAY-004", "CLM-001", "CLM-004"} <= ids
+    assert {"POL-001", "POL-004", "PAY-001", "PAY-004", "CLM-001", "CLM-004", "EVT-001", "EVT-002", "EVT-003"} <= ids
     (sequence,) = [rule for rule in catalog["claims"] if rule.id == "CLM-004"]
     assert "__claim_history" in sequence.expression
     assert sequence.severity == "warn"  # §8.2: counted, never quarantined

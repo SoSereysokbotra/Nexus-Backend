@@ -83,8 +83,8 @@ SOURCE_KEYS_ALLOWED = ("_id",)
 KEY_NAME = re.compile(r"^_?[a-z][a-z0-9_]*$")
 MAX_DECIMAL_PRECISION = 38
 CONTRACT_NAME = re.compile(r"^(?P<source>[a-z][a-z0-9_]*)\.(?P<entity>[a-z][a-z0-9_]*)$")
-# How the source hands its data over: a table we query, a document collection, or a file.
-CONTRACT_KINDS = ("table", "document", "file")
+# How the source hands its data over: a table we query, a document collection, a file, or an outbox stream.
+CONTRACT_KINDS = ("table", "document", "file", "outbox")
 
 
 class ContractError(ValueError):
@@ -114,6 +114,7 @@ class Contract:
     path: Path | None = None
     promoted: tuple[str, ...] = ()  # set only for a document source
     kind: str = "table"
+    batch_enabled: bool = True
 
     @property
     def is_document(self) -> bool:
@@ -295,10 +296,15 @@ def parse(path: Path) -> Contract:
         "watermark",
         "promoted",
         "kind",
+        "batch_enabled",
         "columns",
     }
     if unknown_keys:
         raise ContractError(f"{path}: unknown keys {sorted(unknown_keys)}")
+
+    batch_enabled = raw.get("batch_enabled", kind not in ("file", "outbox"))
+    if not isinstance(batch_enabled, bool):
+        raise ContractError(f"{path}: 'batch_enabled' must be true or false, got {batch_enabled!r}")
 
     return Contract(
         name=name,
@@ -312,6 +318,7 @@ def parse(path: Path) -> Contract:
         path=path,
         promoted=tuple(promoted),
         kind=kind,
+        batch_enabled=batch_enabled,
     )
 
 

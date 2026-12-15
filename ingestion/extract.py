@@ -297,19 +297,33 @@ def _parse_instant(text: str) -> datetime:
     return value.astimezone(UTC)
 
 
-def selected(names: list[str] | None) -> list[contracts.Contract]:
-    """The contracts to extract: the named ones, or (``None``) every database contract.
+def selected(names: list[str] | None, *, allow_disabled: bool = False) -> list[contracts.Contract]:
+    """The contracts to extract: the named ones, or (``None``) every active batch contract.
 
-    A file contract (§5.5) is delivered to the landing zone, not extracted, so ``--all`` leaves
-    it to ``python -m ingestion.external``, and naming one here is an error.
+    File (§5.5) and outbox contracts have no batch database extractor. From M4, contracts with
+    ``batch_enabled: false`` (such as ``payment.payments``, owned by Debezium CDC per §3.3) are
+    excluded from ``--all`` and refused unless ``--allow-disabled`` is explicitly passed.
     """
     if names is None:
-        return [contract for contract in map(contracts.load, contracts.available()) if contract.kind != "file"]
+        return [
+            contract
+            for contract in map(contracts.load, contracts.available())
+            if contract.kind not in ("file", "outbox") and contract.batch_enabled
+        ]
     loaded = [contracts.load(name) for name in names]
     for contract in loaded:
         if contract.kind == "file":
             raise contracts.ContractError(
                 f"{contract.name} is a file contract; load it with: python -m ingestion.external {contract.name}"
+            )
+        if contract.kind == "outbox":
+            raise contracts.ContractError(
+                f"{contract.name} is an outbox stream contract; captured by Debezium and stream_policy_events"
+            )
+        if not contract.batch_enabled and not allow_disabled:
+            raise contracts.ContractError(
+                f"{contract.name} batch extraction is disabled from M4 (owned by Debezium CDC, spec §3.3); "
+                "pass --allow-disabled only for isolated historical replay"
             )
     return loaded
 
@@ -325,6 +339,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE, help="rows per Parquet file")
     parser.add_argument("--overlap-minutes", type=float, default=DEFAULT_OVERLAP.total_seconds() / 60)
     parser.add_argument("--pipeline-run-id", help="the orchestrator's run id, stored with the batch")
+    parser.add_argument(
+        "--allow-disabled",
+        action="store_true",
+        help="allow explicit extraction of a contract retired from batch (e.g. payment.payments M1-M3 replay)",
+    )
     args = parser.parse_args(argv)
 
     if args.all == bool(args.contracts):
@@ -340,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stderr)
     sources.load_env()
     try:
-        loaded = selected(None if args.all else args.contracts)
+        loaded = selected(None if args.all else args.contracts, allow_disabled=args.allow_disabled)
         objects = S3ObjectStore.bronze_from_env()
         metadata = MetadataStore()
     except (contracts.ContractError, sources.ConfigError, psycopg.Error, RuntimeError) as err:

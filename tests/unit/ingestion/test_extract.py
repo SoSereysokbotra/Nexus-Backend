@@ -423,10 +423,21 @@ def test_cli_rejects_bad_arguments(argv, message, capsys):
     assert message in capsys.readouterr().err
 
 
-def test_all_extracts_every_database_contract_and_no_file_contract():
-    """A file contract has no database source; --all used to stop at it (§5.5)."""
+def test_all_extracts_every_active_database_contract_and_skips_file_outbox_and_disabled():
+    """File, outbox, and CDC-retired contracts (payments from M4) are excluded from --all (§3.3, §5.5)."""
     chosen = {contract.name for contract in extract.selected(None)}
-    assert chosen == {"crm.customers", "policy.policies", "payment.payments", "claims.claims"}
+    assert chosen == {"crm.customers", "policy.policies", "claims.claims"}
+
+
+def test_naming_a_disabled_or_outbox_contract_is_refused(capsys):
+    assert extract.main(["payment.payments"]) == 1
+    assert "disabled from M4" in capsys.readouterr().err
+
+    assert extract.main(["policy.policy_events"]) == 1
+    assert "outbox stream contract" in capsys.readouterr().err
+
+    chosen = {c.name for c in extract.selected(["payment.payments"], allow_disabled=True)}
+    assert chosen == {"payment.payments"}
 
 
 def test_naming_a_file_contract_points_to_the_file_job(capsys):

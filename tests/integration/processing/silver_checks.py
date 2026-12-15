@@ -4,7 +4,7 @@ Runs inside the Spark container, because it needs Spark and the lake; the pytest
 to it drives that, so `pytest -m integration tests/integration/processing` works from the host.
 
     docker compose --profile spark,catalog,lake run --rm spark \
-        /opt/edl/tests/integration/processing/silver_checks.py --tables payments,claims
+        /opt/edl/tests/integration/processing/silver_checks.py --tables policies,claims
 
 What each table is judged on:
 
@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="tests.integration.processing.silver_checks",
         description="Idempotency and order-independence of the Silver build (spec §18 M2).",
     )
-    parser.add_argument("--tables", default="payments,claims", help="comma-separated Silver tables")
+    parser.add_argument("--tables", default="policies,claims", help="comma-separated Silver tables")
     args = parser.parse_args(argv)
 
     spark = SparkSession.builder.appName("edl-silver-checks").getOrCreate()

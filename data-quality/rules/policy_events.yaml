@@ -1,0 +1,40 @@
+# Data-quality rules for policy.policy_events (spec §8.2, §11).
+#
+# EVT-001 deduplicates within and across batches (warn: duplicates are dropped and counted,
+# never quarantined). EVT-002 quarantines unknown event_type/event_version or malformed v1
+# payload fields. EVT-003 counts invalid policy state-machine transitions as warnings.
+
+- id: EVT-001
+  entity: policy_events
+  check: unique
+  columns: [event_id]
+  severity: warn
+  description: event_id should be unique (at-least-once duplicates are dropped and counted)
+
+- id: EVT-002
+  entity: policy_events
+  check: expr
+  expression: >
+    event_id IS NOT NULL
+    AND event_version IN (1)
+    AND event_type IN ('PolicyCreated', 'PolicyActivated', 'PolicyLapsed', 'PolicyCancelled', 'PolicyExpired', 'PremiumChanged')
+    AND policy_id IS NOT NULL
+    AND customer_id IS NOT NULL
+    AND new_status IS NOT NULL
+    AND effective_date IS NOT NULL
+    AND (event_type <> 'PremiumChanged' OR premium_amount IS NOT NULL)
+  severity: error
+  description: event_type and event_version must match a known contract version and required v1 payload schema
+
+- id: EVT-003
+  entity: policy_events
+  check: expr
+  expression: >
+    (event_type = 'PolicyCreated' AND old_status IS NULL AND new_status = 'PENDING')
+    OR (event_type = 'PolicyActivated' AND old_status = 'PENDING' AND new_status = 'ACTIVE')
+    OR (event_type = 'PolicyLapsed' AND old_status = 'ACTIVE' AND new_status = 'LAPSED')
+    OR (event_type = 'PolicyCancelled' AND old_status = 'ACTIVE' AND new_status = 'CANCELLED')
+    OR (event_type = 'PolicyExpired' AND old_status = 'ACTIVE' AND new_status = 'EXPIRED')
+    OR (event_type = 'PremiumChanged' AND old_status IN ('PENDING', 'ACTIVE') AND new_status = old_status)
+  severity: warn
+  description: transition must be valid for the policy state machine (oldStatus -> newStatus)

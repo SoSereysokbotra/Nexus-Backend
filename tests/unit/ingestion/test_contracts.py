@@ -11,9 +11,13 @@ def test_every_contract_on_disk_is_valid():
         "external.country_region",
         "payment.payments",
         "policy.policies",
+        "policy.policy_events",
     ]
     loaded = contracts.load_all()
     assert loaded.keys() == set(found)
+    assert loaded["payment.payments"].batch_enabled is False
+    assert loaded["policy.policy_events"].kind == "outbox"
+    assert loaded["policy.policy_events"].batch_enabled is False
 
 
 def test_a_file_contract_has_no_watermark():
