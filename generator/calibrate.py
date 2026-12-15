@@ -25,6 +25,7 @@ from __future__ import annotations
 import bisect
 import csv
 import fnmatch
+import hashlib
 import json
 import math
 from dataclasses import dataclass
@@ -205,17 +206,25 @@ def _resolve_file(dataset: str, entry: Dataset, manifest: dict[str, Any], reques
             f"{', '.join(available) or 'no files'}"
         )
     requested = matches[0]
+    path = files_dir / requested
+    if not path.is_file():
+        raise CalibrationError(f"{dataset}: {requested} is missing from {files_dir}")
+    with path.open("rb") as handle:
+        actual = hashlib.file_digest(handle, "sha256").hexdigest()
     recorded = manifest["files"][requested]
+    if actual != recorded:
+        raise CalibrationError(
+            f"{dataset}: {requested} sha256 on disk is {actual}, expected {recorded} from manifest; "
+            "re-download the dataset"
+        )
     pinned = entry.sha256.get(requested)
     if pinned is None:
         pin_key = next((pattern for pattern in entry.sha256 if fnmatch.fnmatchcase(requested, pattern)), None)
         pinned = entry.sha256[pin_key] if pin_key else None
-    if pinned and pinned != recorded:
+    if pinned and pinned != actual:
         raise CalibrationError(
-            f"{dataset}: {requested} sha256 is {recorded}, but the registry pins {pinned}; the source changed"
+            f"{dataset}: {requested} sha256 is {actual}, but the registry pins {pinned}; the source changed"
         )
-    if not (files_dir / requested).is_file():
-        raise CalibrationError(f"{dataset}: {requested} is missing from {files_dir}")
     return requested
 
 
@@ -340,7 +349,7 @@ def _number(value: Any) -> float | None:
         number = float(str(value).strip())
     except ValueError:
         return None
-    return None if math.isnan(number) else number
+    return number if math.isfinite(number) else None
 
 
 def _truthy(value: Any) -> bool | None:

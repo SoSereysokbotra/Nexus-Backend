@@ -196,7 +196,7 @@ def test_missing_download_names_the_script(tmp_path):
 
 
 def test_a_rate_fit_annualises_the_exposure(workspace, tmp_path):
-    (workspace / "train.csv").write_text(AUTO_ROWS, encoding="utf-8")
+    (workspace / "train.csv").write_bytes(AUTO_ROWS.encode())
     manifest = json.loads((workspace / "manifest.json").read_text(encoding="utf-8"))
     manifest["files"]["train.csv"] = hashlib.sha256(AUTO_ROWS.encode()).hexdigest()
     (workspace / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -241,3 +241,24 @@ def test_the_shipped_mappings_match_their_registry(monkeypatch):
 def test_an_unknown_dataset_names_the_known_ones():
     with pytest.raises(CalibrationError, match="unknown dataset"):
         calibrate("no_such_dataset", registry=load_registry())
+
+
+def test_tampered_csv_fails_checksum_even_when_manifest_is_unchanged(workspace, tmp_path):
+    (workspace / "insurance.csv").write_text(MEDICAL_ROWS + "99,male,25.0,0,no,northwest,999999\n", encoding="utf-8")
+    with pytest.raises(CalibrationError, match="sha256 on disk"):
+        calibrate(
+            "medical_cost",
+            source_dir=workspace,
+            output_dir=tmp_path / "profiles",
+            registry={"medical_cost": _dataset()},
+            mapping_path=_medical_mapping(tmp_path),
+        )
+
+
+def test_non_finite_numbers_are_ignored():
+    from generator.calibrate import _number
+
+    assert _number("inf") is None
+    assert _number("-inf") is None
+    assert _number("nan") is None
+    assert _number("42.5") == 42.5
