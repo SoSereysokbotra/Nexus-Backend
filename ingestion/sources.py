@@ -343,24 +343,27 @@ class ClaimsApiSource:
         }
 
     def _request(self, params: dict[str, Any]) -> dict[str, Any]:
-        for attempt in range(self.max_page_attempts):
+        failures = 0
+        while failures < self.max_page_attempts:
             self._pace()
             try:
                 response = self._http().get("/v1/claims", params=params)
             except httpx.TransportError:  # connection refused, timeout, reset
-                if attempt + 1 == self.max_page_attempts:
+                failures += 1
+                if failures == self.max_page_attempts:
                     raise
-                self.sleep(min(30.0, 2.0**attempt))
+                self.sleep(min(30.0, 2.0 ** (failures - 1)))
                 continue
             if response.status_code == 429:
                 self.sleep(_retry_after(response, default=1.0))
                 continue
             if response.status_code >= 500:
-                if attempt + 1 == self.max_page_attempts:
+                failures += 1
+                if failures == self.max_page_attempts:
                     raise RuntimeError(
                         f"Claims API returned {response.status_code} for {params}: {response.text[:500]}"
                     )
-                self.sleep(min(30.0, 2.0**attempt))
+                self.sleep(min(30.0, 2.0 ** (failures - 1)))
                 continue
             if response.status_code != 200:
                 raise RuntimeError(f"Claims API returned {response.status_code} for {params}: {response.text[:500]}")

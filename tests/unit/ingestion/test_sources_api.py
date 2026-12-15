@@ -112,6 +112,22 @@ def test_a_429_waits_for_retry_after_and_is_not_a_failure() -> None:
     assert 2.0 in waits
 
 
+def test_many_429s_never_exhaust_the_page_attempt_budget() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] <= 6:
+            return httpx.Response(429, headers={"Retry-After": "0.1"}, json={"title": "Too many requests"})
+        if calls["n"] <= 8:
+            return httpx.Response(503, json={"title": "unavailable"})
+        return httpx.Response(200, json=page([claim("CLM-1", "2026-12-13T00:10:00Z")]))
+
+    api = source(handler)
+    assert [row["claim_id"] for row in rows(api)] == ["CLM-1"]
+    assert calls["n"] == 9
+
+
 def test_a_5xx_page_fails_after_five_attempts() -> None:
     calls = {"n": 0}
 
