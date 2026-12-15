@@ -94,26 +94,52 @@ jobs:
         run: |
           cp .env.example .env
           uv sync --locked
-      - name: Object-store identities
-        run: uv run scripts/init_storage_identities.py
+      - name: Object-store identities and Metastore config
+        run: |
+          uv run scripts/init_storage_identities.py
+          uv run scripts/init_metastore_config.py
       - name: Start the lake and the services
         run: docker compose --profile lake --profile apps up -d --build --wait
-      - name: Buckets and platform_meta schema
+      - name: Buckets, Iceberg namespaces and platform_meta schema
         run: |
           uv run scripts/init_object_store.py
           uv run python -m ingestion.metadata migrate
-      - name: Seed, simulate, extract
+      - name: Seed, land external file and extract to Bronze
         run: |
           uv run python -m generator seed --size small
-          uv run python -m generator simulate --duration 30
+          uv run scripts/drop_external_file.py
+          uv run python -m ingestion.external external.country_region
           uv run python -m ingestion.extract --all
-      - name: All tests, with the ingestion coverage gate (>= 80%, §14)
-        run: uv run pytest -m "integration or not integration" --cov --cov-report=term --cov-fail-under=80
+      - name: Stop Java apps before starting Spark, Catalog and Trino
+        run: docker compose --profile apps stop customer-service policy-service payment-service claims-service
+      - name: Start Spark, Hive Metastore and Trino
+        run: |
+          docker compose --profile lake --profile sources --profile catalog --profile spark --profile query up -d --build --wait
+          docker compose --profile spark,catalog,lake run --rm spark /opt/edl/scripts/init_iceberg.py
+      - name: Build Silver and Gold
+        run: |
+          docker compose --profile spark,catalog,lake run --rm spark /opt/edl/processing/silver/build.py --tables all
+          docker compose --profile spark,catalog,lake run --rm spark /opt/edl/processing/gold/build.py --dataset all
+      - name: Unit, Silver DQ/lake checks and Gold reconciliation tests
+        run: |
+          uv run pytest -m "not integration" --cov
+          uv run pytest -m integration tests/integration/processing tests/integration/gold --cov --cov-append
+      - name: Stop Spark, Catalog and Trino and restart Java apps
+        run: |
+          docker compose --profile query --profile spark --profile catalog stop
+          docker compose --profile apps up -d --wait
+      - name: Simulate live traffic and re-extract incrementally
+        run: |
+          uv run python -m generator simulate --duration 20
+          uv run python -m ingestion.extract --all
+      - name: Object store, sources, generator and live ingestion tests + coverage gate (>= 80%, §14)
+        run: |
+          uv run pytest -m integration tests/integration/object_store tests/integration/sources tests/integration/generator tests/integration/ingestion --cov --cov-append --cov-report=term --cov-fail-under=80
       - name: Container state and logs
         if: failure()
         run: |
-          docker compose --profile lake --profile apps ps -a
-          docker compose --profile lake --profile apps logs --no-color --tail 200
+          docker compose --profile lake --profile apps --profile catalog --profile spark --profile query ps -a
+          docker compose --profile lake --profile apps --profile catalog --profile spark --profile query logs --no-color --tail 200
       - name: Tear down
         if: always()
-        run: docker compose --profile lake --profile apps down -v
+        run: docker compose --profile lake --profile apps --profile catalog --profile spark --profile query down -v
