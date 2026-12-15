@@ -88,8 +88,8 @@ def publish(
         if dataset.SNAPSHOT:
             if count:
                 writer.overwritePartitions()
-            else:  # nothing overdue today: today's partition must be empty, not yesterday's rows
-                spark.sql(f"DELETE FROM {dataset.TABLE} WHERE {dataset.PARTITION} = DATE'{as_of.isoformat()}'")
+            else:  # nothing overdue today: today's partition must be empty, while keeping edl.as-of-date
+                writer.overwrite(F.col(dataset.PARTITION) == F.lit(as_of))
         else:
             writer.overwrite(F.lit(True))
     finally:
