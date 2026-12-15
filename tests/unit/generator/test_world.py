@@ -65,6 +65,25 @@ def test_defects_change_only_the_defective_values():
         assert [x.claim_amount for x in d.claims] == [x.claim_amount for x in c.claims]
 
 
+def test_claim_approved_over_amount_uses_the_defect_stream():
+    clean_profile = load_profile("default").with_defects({})
+    dirty_profile = clean_profile.with_defects({"claim_approved_over_amount": 0.8})
+    dirty_builder = WorldBuilder(dirty_profile, seed=42, as_of=AS_OF, ids=CountingIds())
+    clean_builder = WorldBuilder(clean_profile, seed=42, as_of=AS_OF, ids=CountingIds())
+
+    assert dirty_builder.defects == []
+    for index in range(100):
+        dirty = dirty_builder.bundle(index)
+        clean = clean_builder.bundle(index)
+        assert dirty.customer == clean.customer
+        assert dirty.policies == clean.policies
+        assert dirty.payments == clean.payments
+        assert [(c.claim_id, c.claim_amount, c.status, c.status_history) for c in dirty.claims] == [
+            (c.claim_id, c.claim_amount, c.status, c.status_history) for c in clean.claims
+        ]
+    assert dirty_builder.defects
+
+
 def test_nothing_happens_on_or_after_the_as_of_date(world):
     _, bundles = world
     for b in bundles:

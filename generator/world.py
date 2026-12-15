@@ -316,7 +316,7 @@ class WorldBuilder:
                 self._orphans += 1
                 policy.customer_id = ORPHAN_CUSTOMER_ID_BASE + self._orphans
                 self._record("policy_orphan_customer", "policy", policy_id, "customer_id", str(policy.customer_id))
-            renews = self._play_policy(b, policy, segment, rng)
+            renews = self._play_policy(b, policy, segment, rng, defect_rng)
             if defect_rng.random() < self.profile.defects["policy_end_before_start"]:
                 policy.end_date = policy.start_date - timedelta(days=defect_rng.randint(1, 30))
                 self._record("policy_end_before_start", "policy", policy_id, "end_date", policy.end_date.isoformat())
@@ -329,7 +329,9 @@ class WorldBuilder:
             )
             start = end + timedelta(days=1)
 
-    def _play_policy(self, b: Bundle, policy: Policy, segment: str, rng: random.Random) -> bool:
+    def _play_policy(
+        self, b: Bundle, policy: Policy, segment: str, rng: random.Random, defect_rng: random.Random
+    ) -> bool:
         """Plays one policy term forward: activation, instalments, claims, termination.
 
         Returns whether the line renews into another term.
@@ -361,14 +363,14 @@ class WorldBuilder:
                 policy.status, policy.updated_at = terminated
             else:
                 policy.status, policy.updated_at = "ACTIVE", activated
-            self._claims(b, policy, activated, coverage_end, rng)
+            self._claims(b, policy, activated, coverage_end, rng, defect_rng)
             return False
 
         if expire_at < self.horizon:
             policy.status, policy.updated_at = "EXPIRED", expire_at
         else:
             policy.status, policy.updated_at = "ACTIVE", activated
-        self._claims(b, policy, activated, policy.end_date, rng)
+        self._claims(b, policy, activated, policy.end_date, rng, defect_rng)
         return rng.random() < p.renewal_rate
 
     # ---- payments
@@ -441,7 +443,15 @@ class WorldBuilder:
 
     # ---- claims
 
-    def _claims(self, b: Bundle, policy: Policy, activated: datetime, coverage_end: date, rng: random.Random) -> None:
+    def _claims(
+        self,
+        b: Bundle,
+        policy: Policy,
+        activated: datetime,
+        coverage_end: date,
+        rng: random.Random,
+        defect_rng: random.Random,
+    ) -> None:
         p = self.profile.claims
         rate = p.frequency_per_policy_year[policy.policy_type]
         if rate <= 0:
@@ -457,9 +467,11 @@ class WorldBuilder:
             filed = max(self._time_on(filed_day, rng), activated + timedelta(minutes=1))
             if filed >= self.horizon:
                 return
-            b.claims.append(self._claim(policy, incident, filed, rng))
+            b.claims.append(self._claim(policy, incident, filed, rng, defect_rng))
 
-    def _claim(self, policy: Policy, incident: date, filed: datetime, rng: random.Random) -> Claim:
+    def _claim(
+        self, policy: Policy, incident: date, filed: datetime, rng: random.Random, defect_rng: random.Random
+    ) -> Claim:
         p = self.profile.claims
         claim_type = p.type_mix[policy.policy_type].sample(rng)
         amount = money(p.amount_by_type[claim_type].sample(rng))
@@ -497,8 +509,11 @@ class WorldBuilder:
             ],
             updated_at=history[-1][1],
         )
-        if claim.approved_amount is not None and rng.random() < self.profile.defects["claim_approved_over_amount"]:
-            claim.approved_amount = money(float(amount) * rng.uniform(1.05, 1.5))
+        if (
+            claim.approved_amount is not None
+            and defect_rng.random() < self.profile.defects["claim_approved_over_amount"]
+        ):
+            claim.approved_amount = money(float(amount) * defect_rng.uniform(1.05, 1.5))
             self._record("claim_approved_over_amount", "claim", claim_id, "approved_amount", str(claim.approved_amount))
         return claim
 
