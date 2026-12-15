@@ -56,20 +56,34 @@ def active_on(day: date) -> Column:
     return (F.col("status") == "ACTIVE") & (F.col("start_date") <= d) & (d <= F.col("end_date"))
 
 
-def with_coverage(policies: DataFrame, as_of: date) -> DataFrame:
+def with_coverage(policies: DataFrame, as_of: date, *, events: DataFrame | None = None) -> DataFrame:
     """Adds ``coverage_start`` and ``coverage_end``; a policy with no coverage gets nulls.
 
     A PENDING policy has none. A LAPSED or CANCELLED one is covered until the day before it
-    ended, ``date(updated_at) - 1``, until M4's policy events date every transition. No
-    coverage runs past ``as_of``.
+    ended: when M4 outbox events are available, that date comes from ``PolicyLapsed`` or
+    ``PolicyCancelled`` ``effective_date``; otherwise it falls back to ``date(updated_at)``.
+    No coverage runs past ``as_of``.
     """
-    ended = F.date_sub(F.to_date("updated_at"), 1)
+    joined = policies
+    end_date_ref = F.to_date("updated_at")
+    if events is not None:
+        ended_events = (
+            events.filter(F.col("event_type").isin("PolicyLapsed", "PolicyCancelled"))
+            .filter(F.col("effective_date") <= F.lit(as_of))
+            .groupBy("policy_id")
+            .agg(F.min("effective_date").alias("_event_ended_at"))
+        )
+        joined = policies.join(F.broadcast(ended_events), "policy_id", "left")
+        end_date_ref = F.coalesce(F.col("_event_ended_at"), end_date_ref)
+
+    ended = F.date_sub(end_date_ref, 1)
     end = F.when(F.col("status").isin(*TERMINATED), F.least(F.col("end_date"), ended)).otherwise(F.col("end_date"))
     end = F.least(end, F.lit(as_of))
     covered = (F.col("status") != "PENDING") & (end >= F.col("start_date"))
-    return policies.withColumn("coverage_start", F.when(covered, F.col("start_date"))).withColumn(
+    result = joined.withColumn("coverage_start", F.when(covered, F.col("start_date"))).withColumn(
         "coverage_end", F.when(covered, end)
     )
+    return result.drop("_event_ended_at") if events is not None else result
 
 
 def processing_days() -> Column:

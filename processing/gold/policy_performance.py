@@ -20,6 +20,7 @@ from processing.gold import terms
 TABLE_NAME = "policy_performance"
 TABLE = f"lake.gold.{TABLE_NAME}"
 INPUTS = ("policy.policies", "claims.claims")
+OPTIONAL_INPUTS = ("policy.policy_events",)
 PARTITION: str | None = None
 SNAPSHOT = False
 
@@ -36,15 +37,39 @@ COLUMNS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _load_policy_events(spark, as_of: date) -> DataFrame | None:
+    if not spark.catalog.tableExists("lake.silver.policy_events"):
+        return None
+    events = terms.silver(spark, "policy_events").filter(F.col("effective_date") <= F.lit(as_of))
+    return None if events.isEmpty() else events
+
+
+def _event_date(events: DataFrame | None, event_type: str, name: str, policies: DataFrame) -> DataFrame:
+    """``policy_id`` and the day of its ``event_type``; the state machine allows each one once."""
+    if events is None:
+        return policies.select("policy_id", F.lit(None).cast("date").alias(name)).limit(0)
+    return (
+        events.filter(F.col("event_type") == event_type).groupBy("policy_id").agg(F.min("effective_date").alias(name))
+    )
+
+
 def frame(spark, as_of: date) -> tuple[DataFrame, dict[str, int]]:
-    policies = terms.with_coverage(terms.live(spark, "policies"), as_of).withColumn("annual", terms.annual_premium())
+    live_policies = terms.live(spark, "policies").withColumn("annual", terms.annual_premium())
+    events = _load_policy_events(spark, as_of)
+    policies = terms.with_coverage(live_policies, as_of, events=events)
     covered = policies.filter(F.col("coverage_start").isNotNull())
 
     first = covered.agg(F.min(terms.month("coverage_start"))).first()[0]
     last = date(as_of.year, as_of.month, 1)
-    months = spark.sql(f"SELECT explode(sequence(DATE'{first}', DATE'{last}', INTERVAL 1 MONTH)) AS month").withColumn(
-        "month_end", F.last_day("month")
-    )
+    if first is None:
+        months = spark.range(0).select(
+            F.lit(None).cast("date").alias("month"),
+            F.lit(None).cast("date").alias("month_end"),
+        )
+    else:
+        months = spark.sql(
+            f"SELECT explode(sequence(DATE'{first}', DATE'{last}', INTERVAL 1 MONTH)) AS month"
+        ).withColumn("month_end", F.last_day("month"))
     grid = months.crossJoin(policies.select("policy_type").distinct())
 
     in_force = (
@@ -62,14 +87,24 @@ def frame(spark, as_of: date) -> tuple[DataFrame, dict[str, int]]:
             (F.sum(F.col("annual") * F.col("days")) / 365).cast(terms.MONEY).alias("premium_earned"),
         )
     )
+    # From M4 the event says in which month a policy started or lapsed (§7.4). A policy without one
+    # changed before the outbox existed, or through the legacy path, and keeps the M3 rule.
+    started = _event_date(events, "PolicyActivated", "activated_on", live_policies)
+    lapsed_on = _event_date(events, "PolicyLapsed", "lapsed_on", live_policies)
+    dated = (
+        policies.join(F.broadcast(started), "policy_id", "left")
+        .join(F.broadcast(lapsed_on), "policy_id", "left")
+        .withColumn("new_on", F.coalesce("activated_on", F.when(F.col("status") != "PENDING", F.col("start_date"))))
+        .withColumn("ended_on", F.coalesce("lapsed_on", F.when(F.col("status") == "LAPSED", F.to_date("updated_at"))))
+    )
     new = (
-        policies.filter(F.col("status") != "PENDING")
-        .groupBy(terms.month("start_date").alias("month"), "policy_type")
+        dated.filter(F.col("new_on") <= F.lit(as_of))
+        .groupBy(terms.month("new_on").alias("month"), "policy_type")
         .agg(F.count("*").alias("new_policies"), F.sum("annual").cast(terms.MONEY).alias("premium_written"))
     )
     lapsed = (
-        policies.filter(F.col("status") == "LAPSED")
-        .groupBy(terms.month("updated_at").alias("month"), "policy_type")
+        dated.filter(F.col("ended_on") <= F.lit(as_of))
+        .groupBy(terms.month("ended_on").alias("month"), "policy_type")
         .agg(F.count("*").alias("lapsed_policies"))
     )
 
@@ -80,6 +115,7 @@ def frame(spark, as_of: date) -> tuple[DataFrame, dict[str, int]]:
         .filter(F.col("status") == "PAID")
         .groupBy("claim_id")
         .agg(F.min("changed_at").alias("paid_at"))
+        .filter(F.to_date("paid_at") <= F.lit(as_of))
         .join(claims, "claim_id")
     )
     paid = (
