@@ -35,7 +35,7 @@ import json
 import sys
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -115,13 +115,15 @@ def parse_file(contract: Contract, filename: str, data: bytes) -> list[dict[str,
     header = reader.fieldnames
     if not header:
         raise FileRejected("empty_file", "the file has no header row")
+    duplicates = sorted({name for name in header if header.count(name) > 1})
     expected = set(contract.column_names)
     missing = sorted(expected - set(header))
     unknown = sorted(set(header) - expected)
-    if missing or unknown:
+    if missing or unknown or duplicates:
         raise FileRejected(
             "header_mismatch",
-            f"{contract.name} v{contract.version} expects {sorted(expected)}; missing {missing}, unknown {unknown}",
+            f"{contract.name} v{contract.version} expects {sorted(expected)}; "
+            f"missing {missing}, unknown {unknown}, duplicate {duplicates}",
         )
 
     rows: list[dict[str, Any]] = []
@@ -143,6 +145,28 @@ def parse_file(contract: Contract, filename: str, data: bytes) -> list[dict[str,
     return rows
 
 
+def _parse_int(value: str, *, bits: int) -> int:
+    parsed = int(value)
+    limit = 1 << (bits - 1)
+    if not -limit <= parsed < limit:
+        raise ValueError(f"{parsed} is outside signed {bits}-bit integer range")
+    return parsed
+
+
+def _parse_decimal(value: str, precision: int | None, scale: int | None) -> Decimal:
+    parsed = Decimal(value)
+    if not parsed.is_finite():
+        raise ValueError(f"{value!r} is not a finite decimal")
+    if precision is None or scale is None:
+        return parsed
+    scaled = parsed.quantize(Decimal(10) ** -scale)
+    if scaled != parsed:
+        raise ValueError(f"{value!r} exceeds scale {scale}")
+    if len(scaled.as_tuple().digits) > precision:
+        raise ValueError(f"{value!r} exceeds decimal({precision},{scale})")
+    return scaled
+
+
 def _value(column: contracts.Column, text: str | None, line: int) -> Any:
     if text is None or text.strip() == "":
         if not column.nullable:
@@ -151,10 +175,12 @@ def _value(column: contracts.Column, text: str | None, line: int) -> Any:
     text = text.strip()
     try:
         match column.type:
-            case "bigint" | "integer":
-                return int(text)
+            case "integer":
+                return _parse_int(text, bits=32)
+            case "bigint":
+                return _parse_int(text, bits=64)
             case "decimal":
-                return Decimal(text)
+                return _parse_decimal(text, column.precision, column.scale)
             case "boolean":
                 lowered = text.casefold()
                 if lowered in ("true", "t", "1", "yes"):
@@ -162,7 +188,15 @@ def _value(column: contracts.Column, text: str | None, line: int) -> Any:
                 if lowered in ("false", "f", "0", "no"):
                     return False
                 raise ValueError(f"{text!r} is not a boolean")
-            case "date" | "timestamp" | "string" | "json":
+            case "date":
+                return date.fromisoformat(text)
+            case "timestamp":
+                parsed = datetime.fromisoformat(text)
+                return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+            case "json":
+                json.loads(text)
+                return text
+            case "string":
                 return text
     except (ValueError, InvalidOperation) as exc:
         raise FileRejected(

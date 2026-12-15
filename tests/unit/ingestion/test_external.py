@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from conftest import MemoryObjectStore
+from memory_store import MemoryObjectStore
 
 from ingestion import bronze, contracts
 from ingestion.external import ExternalFileIngestor, FileRejected, batch_id_for, checksum_of, parse_file
@@ -211,3 +211,72 @@ def test_the_file_contract_has_no_watermark(contract):
     assert not contract.watermarked
     assert contract.primary_key == ("country_code",)
     assert bronze.file_bronze_schema(contract).names[-2:] == ["_source_file", "_file_checksum"]
+
+
+def _typed_contract() -> contracts.Contract:
+    return contracts.Contract(
+        name="external.typed",
+        version=1,
+        source_system="external",
+        source_entity="typed",
+        primary_key=("id",),
+        watermark="",
+        columns=(
+            contracts.Column("id", "integer", False),
+            contracts.Column("big_id", "bigint", False),
+            contracts.Column("amount", "decimal", False, precision=6, scale=2),
+            contracts.Column("eff_date", "date", False),
+            contracts.Column("recorded_at", "timestamp", False),
+            contracts.Column("meta", "json", True),
+        ),
+        kind="file",
+    )
+
+
+def test_duplicate_csv_header_is_rejected(contract):
+    with pytest.raises(FileRejected) as raised:
+        parse_file(
+            contract,
+            "dup_header.csv",
+            b"country_code,country_name,region,sub_region,country_code\nUS,United States,Americas,,DE\n",
+        )
+    assert raised.value.code == "header_mismatch"
+
+
+def test_typed_file_columns_ingest_and_reject_invalid_values(ingestor):
+    typed = _typed_contract()
+    good = (
+        b"id,big_id,amount,eff_date,recorded_at,meta\n"
+        b'1,9000000000,123.45,2026-12-13,2026-12-13T09:15:00Z,"{""ok"":true}"\n'
+    )
+    ingestor.landing.objects["external/typed/good.csv"] = good
+    reports = ingestor.run(typed)
+    assert reports[0].outcome == "ingested"
+    key = next(k for k in ingestor.bronze.objects if k.endswith(".parquet"))
+    row = pq.read_table(pa.BufferReader(ingestor.bronze.objects[key])).to_pylist()[0]
+    assert row["id"] == 1
+    assert row["big_id"] == 9000000000
+    assert str(row["eff_date"]) == "2026-12-13"
+
+    bad_payloads = [
+        ("bad_date.csv", b"id,big_id,amount,eff_date,recorded_at,meta\n1,1,1.00,not-a-date,2026-12-13T00:00:00Z,\n"),
+        ("bad_ts.csv", b"id,big_id,amount,eff_date,recorded_at,meta\n1,1,1.00,2026-12-13,not-a-ts,\n"),
+        (
+            "overflow_int.csv",
+            b"id,big_id,amount,eff_date,recorded_at,meta\n9999999999,1,1.00,2026-12-13,2026-12-13T00:00:00Z,\n",
+        ),
+        ("bad_scale.csv", b"id,big_id,amount,eff_date,recorded_at,meta\n1,1,1.234,2026-12-13,2026-12-13T00:00:00Z,\n"),
+        (
+            "bad_prec.csv",
+            b"id,big_id,amount,eff_date,recorded_at,meta\n1,1,12345.67,2026-12-13,2026-12-13T00:00:00Z,\n",
+        ),
+        (
+            "bad_json.csv",
+            b"id,big_id,amount,eff_date,recorded_at,meta\n1,1,1.00,2026-12-13,2026-12-13T00:00:00Z,{bad\n",
+        ),
+    ]
+    for name, data in bad_payloads:
+        ingestor.landing.objects[f"external/typed/{name}"] = data
+    rejected_reports = ingestor.run(typed)
+    assert len(rejected_reports) == len(bad_payloads)
+    assert all(r.outcome == "rejected" and r.reason["code"] == "invalid_type" for r in rejected_reports)
