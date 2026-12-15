@@ -1671,22 +1671,22 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - Python batch extractors for all four sources → Bronze (Parquet, metadata columns, staging/commit).
 
 **Acceptance criteria**
-- [ ] `docker compose --profile sources --profile lake up` starts cleanly on the laptop; measured RAM is recorded.
-- [ ] `./mvnw -B -ntp verify` passes from a clean clone, both on Windows (`mvnw.cmd`) and in CI, with Java 21; the enforcer rejects other Java versions.
-- [ ] The object-store conformance suite passes on **SeaweedFS** (the active backend, in CI), including per-component `403` checks. Switching `STORAGE_BACKEND` requires no change to application configuration.
-- [ ] All five buckets are created by `init_object_store.py`. Every cell of the §6.1 access matrix is enforced (conformance item 8), and the active backend's users and policies are generated from `access-matrix.yaml`.
-- [ ] The CI check confirms that no backend-specific SDK is used outside `infrastructure/` and `scripts/init_*`.
-- [ ] All four services start and report healthy; each owns its own database and runs within its memory cap (measured).
-- [ ] `simulate` drives realistic traffic **through the APIs**; invalid operations (e.g. completing a payment twice) are rejected with `4xx`.
-- [ ] Seed `small` completes through the legacy import path; row counts match the generator's report.
-- [ ] Generated data passes the realism check against its profile (§4.6.7), for both `default` and ≥ 1 calibrated profile.
-- [ ] A fresh clone with **no Kaggle account** can seed and run using `default.yaml`.
-- [ ] Every public dataset used has its licence, source and checksum recorded; no raw public data is committed.
-- [ ] Each extractor lands Bronze with every metadata column in Section 6.3.
-- [ ] Re-running the same extraction window produces **identical** Bronze content (same `batch_id`, same files, no duplicates).
-- [ ] Killing an extractor mid-run leaves no committed partial batch and an unchanged watermark.
-- [ ] Incremental run after `simulate` picks up only changed rows.
-- [ ] Unit + contract tests pass in CI; README quick-start works from a clean clone.
+- [x] `docker compose --profile sources --profile lake up` starts cleanly on the laptop; measured RAM is recorded. *(Measured in `README.md` §Memory: `sources` ≈ 310 MiB, `apps` ≈ 1.05 GiB, `lake` ≈ 330 MiB.)*
+- [x] `./mvnw -B -ntp verify` passes from a clean clone, both on Windows (`mvnw.cmd`) and in CI, with Java 21; the enforcer rejects other Java versions.
+- [x] The object-store conformance suite passes on **SeaweedFS** (the active backend, in CI), including per-component `403` checks. Switching `STORAGE_BACKEND` requires no change to application configuration.
+- [x] All five buckets are created by `init_object_store.py`. Every cell of the §6.1 access matrix is enforced (conformance item 8), and the active backend's users and policies are generated from `access-matrix.yaml`.
+- [x] The CI check confirms that no backend-specific SDK is used outside `infrastructure/` and `scripts/init_*`.
+- [x] All four services start and report healthy; each owns its own database and runs within its memory cap (measured).
+- [x] `simulate` drives realistic traffic **through the APIs**; invalid operations (e.g. completing a payment twice) are rejected with `4xx`.
+- [x] Seed `small` completes through the legacy import path; row counts match the generator's report.
+- [x] Generated data passes the realism check against its profile (§4.6.7), for both `default` and ≥ 1 calibrated profile.
+- [x] A fresh clone with **no Kaggle account** can seed and run using `default.yaml`.
+- [x] Every public dataset used has its licence, source and checksum recorded; no raw public data is committed.
+- [x] Each extractor lands Bronze with every metadata column in Section 6.3.
+- [x] Re-running the same extraction window produces **identical** Bronze content (same `batch_id`, same files, no duplicates).
+- [x] Killing an extractor mid-run leaves no committed partial batch and an unchanged watermark.
+- [x] Incremental run after `simulate` picks up only changed rows.
+- [x] Unit + contract tests pass in CI; README quick-start works from a clean clone.
 
 ### M2 — Data Lake Architecture
 **Tasks**
@@ -1701,7 +1701,7 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - [x] Full rebuild from Bronze equals the incremental result. *Same test, same two tables.*
 - [x] Dropping the same external file twice ingests it once; a malformed file lands in `_rejected/` with a reason and nothing reaches Bronze. *`tests/unit/ingestion/test_external.py`.*
 - [x] Claims extracted through the API match a direct MongoDB count and checksum for the same window. *Measured once, not automated: 1,924 claims, same files and checksum (§5.1).*
-- [ ] With the rate limit forced low, extraction still completes correctly (retries visible in metrics); killing the extractor mid-run and retrying resumes from the stored cursor without duplicates. *Open:* the `429` wait and the cursor resume are unit-tested (`tests/unit/ingestion/test_sources_api.py`), but there is no live run against a throttled service yet, and the retry metrics arrive with §12.
+- [ ] With the rate limit forced low, extraction still completes correctly (retries visible in metrics); killing the extractor mid-run and retrying resumes from the stored cursor without duplicates. *Open (§12 retry metrics arrive in M6):* live `429` throttling (`test_throttled_claims_api_completes_under_429`) and mid-run SIGKILL cursor resume (`test_killing_claims_extractor_mid_run_resumes_from_stored_cursor`) are automated and passing in `tests/integration/ingestion/test_extract_live.py`.
 - [x] Data dictionary written for Silver tables and `gold.monthly_revenue`. *`docs/data-dictionary/`, with `gold.monthly_revenue_v2`.*
 
 ### M3 — Distributed Processing
