@@ -170,6 +170,7 @@ class Simulator:
         self.completed: list[int] = []
         self.claims: dict[str, tuple[str, Decimal, str]] = {}  # claim_id -> (status, amount, claim_type)
         self.open_claims = Pool()
+        self._last_stale = False
 
     @staticmethod
     def today() -> date:
@@ -305,6 +306,7 @@ class Simulator:
     def _call(
         self, method: str, url: str, *, json: dict | None = None, expect: tuple[int, ...] = (200, 201, 204), action: str
     ) -> httpx.Response | None:
+        self._last_stale = False
         try:
             response = self.http.request(method, url, json=json)
         except httpx.HTTPError as exc:
@@ -315,6 +317,7 @@ class Simulator:
             return response
         if response.status_code in (404, 409):
             self.stats.stale[action] += 1  # someone else changed it; not a fault
+            self._last_stale = True
             return None
         self._unexpected(action, f"{method} {url} -> {response.status_code} {response.text[:300]}")
         return None
@@ -401,13 +404,14 @@ class Simulator:
             if customer_id is None:
                 return False
             if self.open_policies[customer_id] == 0:  # only customers with nothing in force
-                self._call(
+                response = self._call(
                     "DELETE",
                     f"{self.urls.customer}/v1/customers/{customer_id}",
                     expect=(204,),
                     action="delete_customer",
                 )
-                self.customers.discard(customer_id)
+                if response is not None or self._last_stale:
+                    self.customers.discard(customer_id)
                 return True
         return False
 
@@ -451,16 +455,15 @@ class Simulator:
                 return False
             state = self.policies[policy_id]
             if state.start <= today:
-                self.pending.discard(policy_id)
-                if (
-                    self._call(
-                        "POST",
-                        f"{self.urls.policy}/v1/policies/{policy_id}/activate",
-                        expect=(200,),
-                        action="activate_policy",
-                    )
-                    is not None
-                ):
+                response = self._call(
+                    "POST",
+                    f"{self.urls.policy}/v1/policies/{policy_id}/activate",
+                    expect=(200,),
+                    action="activate_policy",
+                )
+                if response is not None or self._last_stale:
+                    self.pending.discard(policy_id)
+                if response is not None:
                     state.status, state.next_due = "ACTIVE", state.start
                     self._track_active(policy_id)
                 return True
@@ -470,10 +473,13 @@ class Simulator:
         state = self.policies.get(policy_id)
         if state is None or state.status != "ACTIVE":
             return False
-        self.active.discard(policy_id)
-        state.status = "ENDED"
-        self.open_policies[state.customer_id] -= 1
-        self._call("POST", f"{self.urls.policy}/v1/policies/{policy_id}/{verb}", expect=(200,), action=action)
+        response = self._call(
+            "POST", f"{self.urls.policy}/v1/policies/{policy_id}/{verb}", expect=(200,), action=action
+        )
+        if response is not None or self._last_stale:
+            self.active.discard(policy_id)
+            state.status = "ENDED"
+            self.open_policies[state.customer_id] -= 1
         return True
 
     def _do_cancel_policy(self) -> bool:
@@ -515,12 +521,14 @@ class Simulator:
             response = self._call(
                 "POST", f"{self.urls.payment}/v1/payments", json=body, expect=(201,), action="bill_payment"
             )
-            state.next_due = self._after(state, due)
-            self._schedule_billing(policy_id)
             if response is not None:
+                state.next_due = self._after(state, due)
+                self._schedule_billing(policy_id)
                 payment_id = response.json()["paymentId"]
                 self.payments[payment_id] = PaymentState(policy_id, state.customer_id, due, "PENDING")
                 self.unsettled.add(payment_id)
+            elif not self._last_stale:
+                heapq.heappush(self.billing, (due, policy_id))
             return True
         return False
 
@@ -537,15 +545,19 @@ class Simulator:
             segment = p.segment(self.segment.setdefault(pay.customer_id, p.segment_mix.sample(self.rng)))
             u = self.rng.random()
             if u < segment.default_prob:  # never pays: fails, then the policy lapses
-                self.unsettled.discard(payment_id)
-                if pay.status == "PENDING":
+                response = (
                     self._call(
                         "POST",
                         f"{self.urls.payment}/v1/payments/{payment_id}/fail",
                         expect=(200,),
                         action="settle_payment",
                     )
-                heapq.heappush(self.lapsing, (pay.due + timedelta(days=p.lapse_after_days), pay.policy_id))
+                    if pay.status == "PENDING"
+                    else None
+                )
+                if pay.status != "PENDING" or response is not None or self._last_stale:
+                    self.unsettled.discard(payment_id)
+                    heapq.heappush(self.lapsing, (pay.due + timedelta(days=p.lapse_after_days), pay.policy_id))
                 return True
             if (
                 u < segment.default_prob + segment.late_prob
@@ -565,17 +577,16 @@ class Simulator:
                     pay.status = "FAILED"
                 return True
             body = {"method": p.method_mix.sample(self.rng)}
-            self.unsettled.discard(payment_id)
-            if (
-                self._call(
-                    "POST",
-                    f"{self.urls.payment}/v1/payments/{payment_id}/complete",
-                    json=body,
-                    expect=(200,),
-                    action="settle_payment",
-                )
-                is not None
-            ):
+            response = self._call(
+                "POST",
+                f"{self.urls.payment}/v1/payments/{payment_id}/complete",
+                json=body,
+                expect=(200,),
+                action="settle_payment",
+            )
+            if response is not None or self._last_stale:
+                self.unsettled.discard(payment_id)
+            if response is not None:
                 self.completed.append(payment_id)
                 del self.completed[:-RECENT_COMPLETED]
             return True
@@ -584,10 +595,13 @@ class Simulator:
     def _do_refund_payment(self) -> bool:
         if not self.completed:
             return False
-        payment_id = self.completed.pop(self.rng.randrange(len(self.completed)))
-        self._call(
+        index = self.rng.randrange(len(self.completed))
+        payment_id = self.completed[index]
+        response = self._call(
             "POST", f"{self.urls.payment}/v1/payments/{payment_id}/refund", expect=(200,), action="refund_payment"
         )
+        if response is not None or self._last_stale:
+            self.completed.pop(index)
         return True
 
     # ---------------------------------------------------------------- claims
@@ -659,10 +673,10 @@ class Simulator:
             nxt, response = "REJECTED", self._call("POST", f"{url}/reject", expect=(200,), action="advance_claim")
         else:
             nxt, response = "PAID", self._call("POST", f"{url}/pay", expect=(200,), action="advance_claim")
-        if response is None or nxt in ("REJECTED", "PAID"):
+        if (response is not None and nxt in ("REJECTED", "PAID")) or (response is None and self._last_stale):
             self.open_claims.discard(claim_id)
             self.claims.pop(claim_id, None)
-        else:
+        elif response is not None:
             self.claims[claim_id] = (nxt, amount, claim_type)
         return True
 
