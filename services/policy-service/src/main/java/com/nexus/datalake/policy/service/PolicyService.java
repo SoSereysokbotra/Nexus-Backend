@@ -24,17 +24,22 @@ public class PolicyService {
 
     private final PolicyRepository repository;
 
+    private final PolicyOutbox outbox;
+
     private final Clock clock;
 
-    public PolicyService(PolicyRepository repository, Clock clock) {
+    public PolicyService(PolicyRepository repository, PolicyOutbox outbox, Clock clock) {
         this.repository = repository;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
     public Policy create(NewPolicy data) {
         Policy policy = new Policy(data.customerId(), data.policyType(), data.premiumAmount(),
                 data.billingFrequency(), data.startDate(), data.endDate());
-        return this.repository.saveAndFlush(policy);
+        Policy saved = this.repository.saveAndFlush(policy);
+        this.outbox.recordCreated(saved);
+        return saved;
     }
 
     @Transactional(readOnly = true)
@@ -82,7 +87,9 @@ public class PolicyService {
         }
         policy.changeStatus(target);
         // Flush now, so the trigger-maintained updated_at is read back before returning.
-        return this.repository.saveAndFlush(policy);
+        Policy saved = this.repository.saveAndFlush(policy);
+        this.outbox.recordTransition(saved, current, target);
+        return saved;
     }
 
     private Policy lockActive(long policyId) {

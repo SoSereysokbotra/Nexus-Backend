@@ -8,12 +8,18 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 
 import com.nexus.datalake.policy.domain.BillingFrequency;
+import com.nexus.datalake.policy.domain.OutboxEvent;
+import com.nexus.datalake.policy.domain.OutboxEventRepository;
 import com.nexus.datalake.policy.domain.Policy;
 import com.nexus.datalake.policy.domain.PolicyRepository;
 import com.nexus.datalake.policy.domain.PolicyStatus;
 import com.nexus.datalake.policy.domain.PolicyType;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -33,13 +39,31 @@ class PolicyServiceTest {
 
     private PolicyRepository repository;
 
+    private OutboxEventRepository outboxRepository;
+
+    private SimpleMeterRegistry meterRegistry;
+
+    private ObjectMapper objectMapper;
+
     private PolicyService service;
 
     @BeforeEach
     void setUp() {
         this.repository = mock(PolicyRepository.class);
-        when(this.repository.saveAndFlush(any(Policy.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        this.service = new PolicyService(this.repository, CLOCK);
+        this.outboxRepository = mock(OutboxEventRepository.class);
+        this.meterRegistry = new SimpleMeterRegistry();
+        this.objectMapper = new ObjectMapper();
+        when(this.repository.saveAndFlush(any(Policy.class))).thenAnswer(invocation -> {
+            Policy p = invocation.getArgument(0);
+            if (p.getPolicyId() == null) {
+                ReflectionTestUtils.setField(p, "policyId", 101L);
+                ReflectionTestUtils.setField(p, "policyNumber", "POL-2026-000101");
+            }
+            return p;
+        });
+        when(this.outboxRepository.save(any(OutboxEvent.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        PolicyOutbox outbox = new PolicyOutbox(this.outboxRepository, this.objectMapper, this.meterRegistry, CLOCK);
+        this.service = new PolicyService(this.repository, outbox, CLOCK);
     }
 
     @Test
@@ -52,6 +76,21 @@ class PolicyServiceTest {
         assertThat(policy.getPolicyType()).isEqualTo("HOME");
         assertThat(policy.getBillingFrequency()).isEqualTo("MONTHLY");
         assertThat(policy.getPremiumAmount()).isEqualByComparingTo("120.50");
+
+        ArgumentCaptor<OutboxEvent> captor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(this.outboxRepository).save(captor.capture());
+        OutboxEvent event = captor.getValue();
+        assertThat(event.getAggregateType()).isEqualTo("Policy");
+        assertThat(event.getAggregateId()).isEqualTo("101");
+        assertThat(event.getEventType()).isEqualTo("PolicyCreated");
+        assertThat(event.getEventVersion()).isEqualTo(1);
+        assertThat(event.getOccurredAt()).isEqualTo(CLOCK.instant());
+        JsonNode payload = this.objectMapper.readTree(event.getPayload());
+        assertThat(payload.get("oldStatus").isNull()).isTrue();
+        assertThat(payload.get("newStatus").asString()).isEqualTo("PENDING");
+        assertThat(payload.get("effectiveDate").asString()).isEqualTo("2027-01-01");
+        assertThat(this.meterRegistry.counter("edl.outbox.events", "event_type", "PolicyCreated").count())
+                .isEqualTo(1.0);
     }
 
     @Test
@@ -61,6 +100,15 @@ class PolicyServiceTest {
         assertThat(this.service.activate(7L).getStatus()).isEqualTo("ACTIVE");
         assertThat(this.service.lapse(7L).getStatus()).isEqualTo("LAPSED");
         assertThat(policy.getStatus()).isEqualTo("LAPSED");
+
+        ArgumentCaptor<OutboxEvent> captor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(this.outboxRepository, org.mockito.Mockito.times(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(OutboxEvent::getEventType)
+                .containsExactly("PolicyActivated", "PolicyLapsed");
+        JsonNode lapsed = this.objectMapper.readTree(captor.getAllValues().get(1).getPayload());
+        assertThat(lapsed.get("oldStatus").asString()).isEqualTo("ACTIVE");
+        assertThat(lapsed.get("newStatus").asString()).isEqualTo("LAPSED");
+        assertThat(lapsed.get("effectiveDate").asString()).isEqualTo("2026-12-11");
     }
 
     @Test
@@ -68,6 +116,9 @@ class PolicyServiceTest {
         stored(7L, PolicyStatus.ACTIVE, LocalDate.of(2027, 12, 31));
 
         assertThat(this.service.cancel(7L).getStatus()).isEqualTo("CANCELLED");
+        ArgumentCaptor<OutboxEvent> captor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(this.outboxRepository).save(captor.capture());
+        assertThat(captor.getValue().getEventType()).isEqualTo("PolicyCancelled");
     }
 
     @Test
@@ -81,6 +132,7 @@ class PolicyServiceTest {
         assertThatThrownBy(() -> this.service.cancel(7L)).isInstanceOf(PolicyStateException.class);
         assertThat(policy.getStatus()).isEqualTo("PENDING");
         verify(this.repository, never()).saveAndFlush(any());
+        verify(this.outboxRepository, never()).save(any());
     }
 
     @Test

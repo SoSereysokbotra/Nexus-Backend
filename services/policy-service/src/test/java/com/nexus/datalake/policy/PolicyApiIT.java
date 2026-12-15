@@ -24,6 +24,10 @@ import org.testcontainers.utility.MountableFile;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import com.nexus.datalake.policy.domain.BillingFrequency;
+import com.nexus.datalake.policy.domain.PolicyType;
+import com.nexus.datalake.policy.service.NewPolicy;
+import com.nexus.datalake.policy.service.PolicyService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -36,6 +40,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -87,6 +93,12 @@ class PolicyApiIT {
     @Autowired
     private JdbcTemplate jdbc;    // connected as policy_app, like a legacy-path writer with DML rights
 
+    @Autowired
+    private PolicyService policyService;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     private RestClient client;
 
     @BeforeEach
@@ -117,6 +129,37 @@ class PolicyApiIT {
         JsonNode stored = json(this.client.get().uri("/v1/policies/{id}", id).retrieve().toEntity(String.class));
         assertThat(stored.get("status").asString()).isEqualTo("LAPSED");
         assertThat(stored.get("updatedAt").asString()).isNotEqualTo(stored.get("createdAt").asString());
+
+        List<Map<String, Object>> events = this.jdbc.queryForList(
+                "SELECT aggregate_type, event_type, event_version, payload::text AS payload "
+                        + "FROM outbox WHERE aggregate_id = ? ORDER BY occurred_at, id",
+                String.valueOf(id));
+        assertThat(events).extracting(row -> row.get("event_type"))
+                .containsExactly("PolicyCreated", "PolicyActivated", "PolicyLapsed");
+        for (Map<String, Object> row : events) {
+            assertThat(row.get("aggregate_type")).isEqualTo("Policy");
+            assertThat(row.get("event_version")).isEqualTo(1);
+            JsonNode payload = this.objectMapper.readTree(row.get("payload").toString());
+            assertThat(payload.get("policyId").asLong()).isEqualTo(id);
+        }
+    }
+
+    @Test
+    void rolledBackTransactionProducesNoPolicyAndNoOutboxEvent() {
+        long customerMarker = 998877L;
+        new TransactionTemplate(this.transactionManager).executeWithoutResult(status -> {
+            this.policyService.create(new NewPolicy(customerMarker, PolicyType.AUTO, new java.math.BigDecimal("88.00"),
+                    BillingFrequency.ANNUAL, LocalDate.of(2027, 1, 1), LocalDate.of(2027, 12, 31)));
+            status.setRollbackOnly();
+        });
+
+        Integer policiesCount = this.jdbc.queryForObject(
+                "SELECT COUNT(*) FROM policies WHERE customer_id = ?", Integer.class, customerMarker);
+        Integer outboxCount = this.jdbc.queryForObject(
+                "SELECT COUNT(*) FROM outbox WHERE (payload->>'customerId')::bigint = ?", Integer.class,
+                customerMarker);
+        assertThat(policiesCount).isZero();
+        assertThat(outboxCount).isZero();
     }
 
     @Test
