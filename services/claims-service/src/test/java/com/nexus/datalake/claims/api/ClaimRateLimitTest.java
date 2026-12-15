@@ -100,6 +100,19 @@ class ClaimRateLimitTest {
         this.mockMvc.perform(extract(KEY)).andExpect(status().isTooManyRequests());
     }
 
+    @Test
+    void schemeCasingAndExtraWhitespaceShareTheSameBucket() throws Exception {
+        when(this.extraction.page(any(), any(), eq(500)))
+                .thenReturn(new ClaimExtractionService.Page(List.of(), null, Instant.parse("2026-12-13T10:00:00Z")));
+
+        this.mockMvc.perform(get("/v1/claims").header(HttpHeaders.AUTHORIZATION, "ApiKey " + KEY))
+                .andExpect(status().isOk());
+        this.mockMvc.perform(get("/v1/claims").header(HttpHeaders.AUTHORIZATION, "apikey  " + KEY))
+                .andExpect(status().isOk());
+        this.mockMvc.perform(get("/v1/claims").header(HttpHeaders.AUTHORIZATION, "ApiKey\t" + KEY))
+                .andExpect(status().isTooManyRequests());
+    }
+
     private static MockHttpServletRequestBuilder extract(String key) {
         return get("/v1/claims").header(HttpHeaders.AUTHORIZATION, "ApiKey " + key);
     }

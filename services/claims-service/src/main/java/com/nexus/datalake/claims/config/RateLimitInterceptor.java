@@ -5,6 +5,7 @@ import java.net.URI;
 import java.time.Duration;
 
 import com.nexus.datalake.claims.service.ExtractionRateLimiter;
+import com.nexus.datalake.common.security.ApiKeyAuthenticationFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.ObjectMapper;
@@ -43,7 +44,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         if (!HttpMethod.GET.matches(request.getMethod())) {
             return true; // writes share the path but not the limit
         }
-        String key = String.valueOf(request.getHeader(HttpHeaders.AUTHORIZATION));
+        String key = bucketKey(request.getHeader(HttpHeaders.AUTHORIZATION));
         Duration wait = this.limiter.acquire(key);
         if (wait.isZero()) {
             return true;
@@ -59,5 +60,16 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         this.objectMapper.writeValue(response.getOutputStream(), problem);
         return false;
+    }
+
+    private static String bucketKey(String authorizationHeader) {
+        if (authorizationHeader == null) {
+            return "null";
+        }
+        String[] parts = authorizationHeader.trim().split("\\s+", 2);
+        if (parts.length == 2 && ApiKeyAuthenticationFilter.SCHEME.equalsIgnoreCase(parts[0])) {
+            return parts[1];
+        }
+        return authorizationHeader.trim();
     }
 }
