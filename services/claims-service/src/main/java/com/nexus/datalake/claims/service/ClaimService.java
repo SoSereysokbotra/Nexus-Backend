@@ -78,11 +78,12 @@ public class ClaimService {
 
     public Claim approve(String claimId, BigDecimal approvedAmount) {
         Claim claim = get(claimId);
+        ClaimStatus current = requireTransition(claim, ClaimStatus.APPROVED);
         if (claim.claimAmount() != null && approvedAmount.compareTo(claim.claimAmount()) > 0) {
             throw new ClaimRuleException("approvedAmount " + approvedAmount.toPlainString()
                     + " exceeds claimAmount " + claim.claimAmount().toPlainString());
         }
-        return transition(claim, ClaimStatus.APPROVED,
+        return applyTransition(claim, current, ClaimStatus.APPROVED,
                 new Update().set("approved_amount", new Decimal128(approvedAmount)));
     }
 
@@ -95,15 +96,21 @@ public class ClaimService {
     }
 
     private Claim transition(String claimId, ClaimStatus target, Update extra) {
-        return transition(get(claimId), target, extra);
+        Claim claim = get(claimId);
+        ClaimStatus current = requireTransition(claim, target);
+        return applyTransition(claim, current, target, extra);
     }
 
-    private Claim transition(Claim claim, ClaimStatus target, Update extra) {
+    private ClaimStatus requireTransition(Claim claim, ClaimStatus target) {
         ClaimStatus current = ClaimStatus.fromStored(claim.status()).orElseThrow(() -> new ClaimStateException(
                 "Claim " + claim.claimId() + " has an unrecognised status '" + claim.status() + "'"));
         if (!current.canTransitionTo(target)) {
             throw new ClaimStateException("Claim " + claim.claimId() + " cannot move from " + current + " to " + target);
         }
+        return current;
+    }
+
+    private Claim applyTransition(Claim claim, ClaimStatus current, ClaimStatus target, Update extra) {
         return this.store.transition(claim.claimId(), current, target, Instant.now(this.clock), extra)
                 .orElseThrow(() -> new ClaimStateException(
                         "Claim " + claim.claimId() + " was changed by another request; it is no longer " + current));

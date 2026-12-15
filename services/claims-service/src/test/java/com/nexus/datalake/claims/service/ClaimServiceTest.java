@@ -133,6 +133,8 @@ class ClaimServiceTest {
                 .hasMessage("Claim CLM-1 cannot move from SUBMITTED to PAID");
         assertThatThrownBy(() -> this.service.approve("CLM-1", BigDecimal.ONE))
                 .isInstanceOf(ClaimStateException.class);
+        assertThatThrownBy(() -> this.service.approve("CLM-1", new BigDecimal("5000.00")))
+                .isInstanceOf(ClaimStateException.class);
     }
 
     @Test
