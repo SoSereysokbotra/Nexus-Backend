@@ -325,14 +325,30 @@ class MetadataStore:
             )
 
     def latest_silver_run(self, entity: str) -> SilverRun | None:
-        """The last COMMITTED run of one entity, or None if it never committed (§8.5)."""
+        """The last COMMITTED run of one entity, or None if it never committed (§8.5).
+
+        A stream commits one run per micro-batch, often of a few rows, where one bad row would
+        be a large share. Its row counts are therefore the sum over the stream's runs of the
+        day up to its last one: the same span a daily batch run covers.
+        """
         row = self._conn.execute(
             """
-            SELECT run_id, entity, started_at, finished_at, rows_upserted, rows_quarantined
-              FROM silver_runs
-             WHERE entity = %s AND status = 'COMMITTED'
-             ORDER BY started_at DESC
-             LIMIT 1
+            WITH latest AS (
+                SELECT run_id, entity, started_at, finished_at
+                  FROM silver_runs
+                 WHERE entity = %s AND status = 'COMMITTED'
+                 ORDER BY started_at DESC
+                 LIMIT 1
+            )
+            SELECT latest.run_id, latest.entity, latest.started_at, latest.finished_at,
+                   sum(r.rows_upserted)::bigint, sum(r.rows_quarantined)::bigint
+              FROM latest
+              JOIN silver_runs r
+                ON r.run_id = latest.run_id
+                OR (latest.run_id LIKE 'stream\\_%%' AND r.run_id LIKE 'stream\\_%%'
+                    AND r.entity = latest.entity AND r.status = 'COMMITTED'
+                    AND r.started_at > latest.started_at - interval '24 hours')
+             GROUP BY latest.run_id, latest.entity, latest.started_at, latest.finished_at
             """,
             (entity,),
         ).fetchone()

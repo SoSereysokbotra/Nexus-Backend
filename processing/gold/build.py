@@ -75,7 +75,9 @@ def publish(
     full: bool = False,
 ) -> dict:
     """Gates, rebuilds and publishes one dataset; returns the job's summary line."""
-    rates = gate.check(metadata, dataset.INPUTS, threshold=max_error_rate)
+    rates = gate.check(
+        metadata, dataset.INPUTS, optional=getattr(dataset, "OPTIONAL_INPUTS", ()), threshold=max_error_rate
+    )
 
     rows, excluded = (
         dataset.frame(spark, as_of, full=full)
@@ -133,13 +135,13 @@ def main(argv: list[str] | None = None) -> int:
         default=gate.GATE_THRESHOLD,
         help=f"fail the gate above this share of rejected rows (default: {gate.GATE_THRESHOLD:.0%})",
     )
-    args = parser.parse_args(argv)
-    as_of = args.as_of or datetime.now(UTC).date()
     parser.add_argument(
         "--full",
         action="store_true",
         help="recompute closed months too (monthly_revenue_v2 freezes prior published months by default)",
     )
+    args = parser.parse_args(argv)
+    as_of = args.as_of or datetime.now(UTC).date()
     names = list(DATASETS) if args.dataset == "all" else [args.dataset]
 
     spark = SparkSession.builder.appName(f"edl-publish-{args.dataset}").getOrCreate()

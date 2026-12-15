@@ -61,13 +61,25 @@ def rate_of(run: SilverRun) -> Rate:
     return Rate(run.entity, run.run_id, (run.rows_upserted or 0) + quarantined, quarantined)
 
 
-def check(metadata: SilverRunReader, entities: Sequence[str], *, threshold: float = GATE_THRESHOLD) -> list[Rate]:
-    """Every input's rate; raises :class:`GateError` if one is over ``threshold`` or never ran."""
+def check(
+    metadata: SilverRunReader,
+    entities: Sequence[str],
+    *,
+    optional: Sequence[str] = (),
+    threshold: float = GATE_THRESHOLD,
+) -> list[Rate]:
+    """Every input's rate; raises :class:`GateError` if one is over ``threshold`` or never ran.
+
+    An ``optional`` input is judged like the others once it has run. Before that the dataset can
+    do without it: policy events, until the first policy changes.
+    """
     if not 0 <= threshold <= 1:
         raise ValueError(f"the gate threshold is a share between 0 and 1, not {threshold!r}")
     rates = []
-    for entity in entities:
+    for entity in (*entities, *optional):
         run = metadata.latest_silver_run(entity)
+        if run is None and entity in optional:
+            continue
         if run is None:
             raise GateError(f"{entity}: no COMMITTED Silver run, so nothing to publish on; build Silver first")
         rates.append(rate_of(run))
