@@ -23,18 +23,73 @@ from pyspark.sql import functions as F
 
 from processing.common import paths
 
+COUNTRY_DIAL_CODES: dict[str, str] = {
+    "US": "1",
+    "CA": "1",
+    "GB": "44",
+    "AU": "61",
+    "DE": "49",
+    "FR": "33",
+    "NZ": "64",
+    "IE": "353",
+    "NL": "31",
+    "ES": "34",
+    "IT": "39",
+    "JP": "81",
+    "SG": "65",
+    "IN": "91",
+}
+
+
+def _normalized_phone() -> tuple[Column, Column]:
+    """Normalizes ``phone`` to E.164 where possible; keeps the trimmed original and flags it (§7.1)."""
+    trimmed = F.trim("phone")
+    base = F.regexp_replace(trimmed, r"(?i)\s*(?:x|ext\.?)\s*\d+$", "")
+    country = F.upper(F.trim("country_code"))
+    dial_pairs = [expr for code, dial in COUNTRY_DIAL_CODES.items() for expr in (F.lit(code), F.lit(dial))]
+    dial = F.create_map(*dial_pairs)[country]
+
+    plus_cleaned = F.concat(
+        F.lit("+"),
+        F.regexp_replace(F.regexp_replace(base, r"^\+(\d{1,3})\s*\(0\)", "+$1"), r"[^0-9]", ""),
+    )
+    idd_cleaned = F.concat(F.lit("+"), F.regexp_replace(F.regexp_replace(base, r"^00+", ""), r"[^0-9]", ""))
+    nat_digits = F.regexp_replace(base, r"[^0-9]", "")
+    nanp_candidate = (
+        F.when(F.length(nat_digits) == 10, F.concat(F.lit("+1"), nat_digits))
+        .when((F.length(nat_digits) == 11) & nat_digits.startswith("1"), F.concat(F.lit("+"), nat_digits))
+        .otherwise(F.lit(None).cast("string"))
+    )
+    intl_candidate = F.concat(F.lit("+"), dial, F.regexp_replace(nat_digits, r"^0", ""))
+
+    candidate = (
+        F.when(trimmed.isNull() | (trimmed == ""), F.lit(None).cast("string"))
+        .when(base.startswith("+"), plus_cleaned)
+        .when(base.startswith("00"), idd_cleaned)
+        .when(dial == F.lit("1"), nanp_candidate)
+        .when(dial.isNotNull(), intl_candidate)
+        .otherwise(F.lit(None).cast("string"))
+    )
+    valid = candidate.isNotNull() & candidate.rlike(r"^\+[1-9]\d{7,14}$")
+    phone = (
+        F.when(trimmed.isNull() | (trimmed == ""), F.lit(None).cast("string")).when(valid, candidate).otherwise(trimmed)
+    )
+    flag = F.when(trimmed.isNull() | (trimmed == ""), F.lit(None).cast("boolean")).otherwise(valid)
+    return phone, flag
+
 
 def _identity(df: DataFrame) -> DataFrame:
     return df
 
 
 def customers(df: DataFrame) -> DataFrame:
+    phone, phone_valid = _normalized_phone()
     return df.select(
         F.col("customer_id").cast("bigint").alias("customer_id"),
         F.trim("first_name").alias("first_name"),
         F.trim("last_name").alias("last_name"),
         F.lower(F.trim("email")).alias("email"),
-        F.trim("phone").alias("phone"),
+        phone.alias("phone"),
         F.col("date_of_birth").cast("date").alias("date_of_birth"),
         F.trim("address_line").alias("address_line"),
         F.trim("city").alias("city"),
@@ -43,6 +98,7 @@ def customers(df: DataFrame) -> DataFrame:
         F.col("created_at").cast("timestamp").alias("created_at"),
         F.col("updated_at").cast("timestamp").alias("updated_at"),
         F.col("deleted_at").cast("timestamp").alias("deleted_at"),
+        phone_valid.alias("_dq_phone_valid"),
         *BRONZE_METADATA,
     )
 
@@ -277,6 +333,7 @@ SPECS: dict[str, EntitySpec] = {
         table_name="customers",
         standardize=customers,
         deleted_at="deleted_at",
+        extra_columns=(("_dq_phone_valid", "boolean"), ("_dq_orphan", "boolean")),
         notes="Small dimension, one row per customer (§6.4).",
     ),
     "country_region": EntitySpec(
@@ -290,6 +347,7 @@ SPECS: dict[str, EntitySpec] = {
         table_name="policies",
         standardize=policies,
         deleted_at="deleted_at",
+        extra_columns=(("_dq_orphan", "boolean"),),
         notes="Small dimension, one row per policy (§6.4); no partition.",
     ),
     "payments": EntitySpec(
@@ -297,6 +355,7 @@ SPECS: dict[str, EntitySpec] = {
         table_name="payments",
         standardize=payments,
         partition="months(due_date)",
+        extra_columns=(("_dq_orphan", "boolean"),),
         notes="The highest-volume table; partitioned by billing month (§6.4).",
     ),
     "claims": EntitySpec(

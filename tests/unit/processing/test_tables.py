@@ -96,3 +96,14 @@ def test_quarantine_refreshes_only_open_records():
     assert "ON t._record_id = s._record_id" in sql
     assert "WHEN MATCHED AND t.resolution_status = 'OPEN'" in sql
     assert "WHEN NOT MATCHED THEN INSERT *" in sql
+
+
+def test_full_rebuild_merge_allows_same_version_update():
+    sql = tables.merge_sql(
+        "t_table",
+        "s_view",
+        key=["customer_id"],
+        columns=["customer_id", "phone", "_source_version"],
+        allow_same_version=True,
+    )
+    assert "WHEN MATCHED AND s._source_version >= t._source_version THEN UPDATE SET" in sql

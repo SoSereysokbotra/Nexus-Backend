@@ -133,13 +133,19 @@ def check_reverse_order(spark: SparkSession, metadata: MetadataStore, name: str)
             if not files:  # a batch that extracted no rows has nothing to apply
                 continue
             raw = spark.read.parquet(*files)
-            valid = engine.with_checks(loader.prepare(spec, raw), rules).filter(F.col(ERROR_OK))
+            valid = engine.with_orphan_flag(
+                engine.with_checks(loader.prepare(spec, raw), rules).filter(F.col(ERROR_OK)),
+                rules,
+                spark,
+            )
             valid.select(*columns).createOrReplaceTempView("scratch_source")
             spark.sql(tables.merge_sql(scratch.table, "scratch_source", key=contract.primary_key, columns=columns))
             applied += 1
         actual = table_checksum(spark, scratch.table, business)
         # Same business rows, so any remaining difference is in the delivery columns only.
-        delivery = spark.table(spec.table).exceptAll(spark.table(scratch.table)).count()
+        delivery = (
+            spark.table(spec.table).select(*columns).exceptAll(spark.table(scratch.table).select(*columns)).count()
+        )
     finally:
         spark.sql(f"DROP TABLE IF EXISTS {scratch.table} PURGE")
 

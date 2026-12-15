@@ -99,17 +99,20 @@ def table_columns(contract: Contract, extra_columns: Sequence[tuple[str, str]] =
     return [name for name, _ in silver_columns(contract, extra_columns)]
 
 
-def merge_sql(table: str, view: str, *, key: Sequence[str], columns: Sequence[str]) -> str:
-    """The guarded MERGE of §7.1: only a newer source version replaces a row."""
+def merge_sql(
+    table: str, view: str, *, key: Sequence[str], columns: Sequence[str], allow_same_version: bool = False
+) -> str:
+    """The guarded MERGE of §7.1: only a newer source version replaces a row (or ``>=`` on full rebuild)."""
     on = " AND ".join(f"t.{name} = s.{name}" for name in key)
     updates = ", ".join(f"{name} = s.{name}" for name in columns if name not in key and name not in INSERT_ONLY_COLUMNS)
     inserts = ", ".join(columns)
     values = ", ".join(f"s.{name}" for name in columns)
+    op = ">=" if allow_same_version else ">"
     return (
         f"MERGE INTO {table} t\n"
         f"USING {view} s\n"
         f"ON {on}\n"
-        f"WHEN MATCHED AND s._source_version > t._source_version THEN UPDATE SET {updates}\n"
+        f"WHEN MATCHED AND s._source_version {op} t._source_version THEN UPDATE SET {updates}\n"
         f"WHEN NOT MATCHED THEN INSERT ({inserts}) VALUES ({values})"
     )
 

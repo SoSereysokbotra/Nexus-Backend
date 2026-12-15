@@ -95,7 +95,9 @@ def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, ful
 
     batches = metadata.committed_batches(system, entity) if full else metadata.pending_batches(system, entity)
     files = bronze_uris(batches)
+    rules = dq_rules.for_entity(spec.entity)
     if not files:
+        _refresh_orphans(spark, spec, contract, rules)
         return summary
 
     run_id = run_id_for(contract.name, batches, datetime.now(UTC))
@@ -106,36 +108,34 @@ def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, ful
         summary.rows_read = raw.count()
 
         bronze = prepare(spec, raw)
-        rules = dq_rules.for_entity(spec.entity)
         checked = engine.with_checks(bronze, rules).cache()
         loaded = checked.count()
         summary.rows_dropped = max(0, summary.rows_read - loaded)
 
-        valid = checked.filter(F.col(ERROR_OK))
+        valid = engine.with_orphan_flag(checked.filter(F.col(ERROR_OK)), rules, spark)
         rejected = checked.filter(~F.col(ERROR_OK))
         summary.rows_loaded = valid.count()
         summary.rows_quarantined = rejected.count()
         summary.error_rate = round(engine.rejection_rate(summary.rows_quarantined, loaded), 6)
         counts = _dq_counts(checked, rules, spark)
 
-        spark.sql(
-            tables.create_table_sql(
-                spec.table,
-                contract,
-                location=spec.location,
-                partition=spec.partition,
-                extra_columns=spec.extra_columns,
-            )
-        )
+        _ensure_table(spark, spec, contract)
         columns = tables.table_columns(contract, spec.extra_columns)
         valid.select(*columns).createOrReplaceTempView("silver_source")
-        spark.sql(tables.merge_sql(spec.table, "silver_source", key=contract.primary_key, columns=columns))
+        spark.sql(
+            tables.merge_sql(
+                spec.table, "silver_source", key=contract.primary_key, columns=columns, allow_same_version=full
+            )
+        )
 
         for derived in spec.derived:
-            _load_derived(spark, derived, valid)
+            _load_derived(spark, derived, valid, allow_same_version=full)
 
+        if summary.rows_loaded:
+            _resolve_quarantined(spark, spec, contract, valid)
         if summary.rows_quarantined:
             _load_quarantine(spark, spec, contract, rejected)
+        _refresh_orphans(spark, spec, contract, rules)
 
         summary.failed_by_rule = _record_dq(metadata, contract, run_id, counts, rules)
         metadata.commit_silver(
@@ -193,12 +193,22 @@ def _add_silver_columns(contract: Contract, spec: EntitySpec):
     return transform
 
 
-def _load_derived(spark: SparkSession, derived: DerivedTable, valid: DataFrame) -> None:
+def _load_derived(
+    spark: SparkSession, derived: DerivedTable, valid: DataFrame, *, allow_same_version: bool = False
+) -> None:
     """Writes a child table from the same valid rows, with the same guarded MERGE (§7.1)."""
     spark.sql(tables.create_columns_sql(derived.table, derived.columns, location=derived.location))
     columns = [name for name, _ in derived.columns]
     derived.standardize(valid).select(*columns).createOrReplaceTempView("derived_source")
-    spark.sql(tables.merge_sql(derived.table, "derived_source", key=derived.key, columns=columns))
+    spark.sql(
+        tables.merge_sql(
+            derived.table,
+            "derived_source",
+            key=derived.key,
+            columns=columns,
+            allow_same_version=allow_same_version,
+        )
+    )
 
 
 def _load_quarantine(spark: SparkSession, spec: EntitySpec, contract: Contract, rejected: DataFrame) -> None:
@@ -231,6 +241,89 @@ def _load_quarantine(spark: SparkSession, spec: EntitySpec, contract: Contract, 
         .createOrReplaceTempView("quarantine_source")
     )
     spark.sql(tables.quarantine_sql(spec.quarantine_table, "quarantine_source"))
+
+
+def _ensure_table(spark: SparkSession, spec: EntitySpec, contract: Contract) -> None:
+    """Creates the Silver table if missing and appends any newly added extra columns."""
+    spark.sql(
+        tables.create_table_sql(
+            spec.table,
+            contract,
+            location=spec.location,
+            partition=spec.partition,
+            extra_columns=spec.extra_columns,
+        )
+    )
+    existing = {field.name for field in spark.table(spec.table).schema}
+    missing = [(name, kind) for name, kind in spec.extra_columns if name not in existing]
+    if missing:
+        cols = ", ".join(f"{name} {kind}" for name, kind in missing)
+        spark.sql(f"ALTER TABLE {spec.table} ADD COLUMNS ({cols})")
+
+
+def _resolve_quarantined(spark: SparkSession, spec: EntitySpec, contract: Contract, valid: DataFrame) -> None:
+    """Marks OPEN quarantine rows FIXED_AT_SOURCE when a valid version enters Silver (§8.4)."""
+    if not spark.catalog.tableExists(spec.quarantine_table):
+        return
+    open_rows = (
+        spark.table(spec.quarantine_table).filter(F.col("resolution_status") == "OPEN").select("_record_id", "record")
+    )
+    if open_rows.isEmpty():
+        return
+    key_cols = list(contract.primary_key)
+    for col in key_cols:
+        open_rows = open_rows.withColumn(f"__q_{col}", F.get_json_object(F.col("record"), f"$.{col}"))
+    valid_keys = valid.select(
+        *[F.col(col).cast("string").alias(f"__v_{col}") for col in key_cols],
+        F.col("_record_id").alias("__valid_record_id"),
+    ).dropDuplicates([f"__v_{col}" for col in key_cols])
+    join_cond = [open_rows[f"__q_{col}"] == valid_keys[f"__v_{col}"] for col in key_cols]
+    resolved_ids = (
+        open_rows.join(F.broadcast(valid_keys), join_cond, "inner")
+        .filter(F.col("_record_id") != F.col("__valid_record_id"))
+        .select("_record_id")
+        .distinct()
+    )
+    rows = resolved_ids.collect()
+    if not rows:
+        return
+    spark.createDataFrame(rows, schema=resolved_ids.schema).createOrReplaceTempView("resolved_quarantine_ids")
+    spark.sql(
+        f"MERGE INTO {spec.quarantine_table} t\n"
+        f"USING resolved_quarantine_ids s\n"
+        f"ON t._record_id = s._record_id\n"
+        f"WHEN MATCHED THEN UPDATE SET resolution_status = 'FIXED_AT_SOURCE'"
+    )
+
+
+def _refresh_orphans(spark: SparkSession, spec: EntitySpec, contract: Contract, rules: list[dq_rules.Rule]) -> None:
+    """Re-checks flagged ``_dq_orphan`` rows in Silver and clears any whose parent arrived (§8.3)."""
+    ref_rules = [rule for rule in rules if rule.check == "exists_in"]
+    if not ref_rules or not spark.catalog.tableExists(spec.table):
+        return
+    if not all(spark.catalog.tableExists(rule.table) for rule in ref_rules):
+        return
+    flagged = spark.table(spec.table).filter(F.col(engine.ORPHAN_COL).isNull() | F.col(engine.ORPHAN_COL))
+    if flagged.isEmpty():
+        return
+    prior_col = "__prior_orphan"
+    rechecked = engine.with_orphan_flag(flagged.withColumnRenamed(engine.ORPHAN_COL, prior_col), rules, spark)
+    changed = (
+        rechecked.filter(F.col(prior_col).isNull() | (F.col(prior_col) != F.col(engine.ORPHAN_COL)))
+        .select(*contract.primary_key, engine.ORPHAN_COL)
+        .dropDuplicates(list(contract.primary_key))
+    )
+    rows = changed.collect()
+    if not rows:
+        return
+    spark.createDataFrame(rows, schema=changed.schema).createOrReplaceTempView("resolved_orphans")
+    on = " AND ".join(f"t.{col} = s.{col}" for col in contract.primary_key)
+    spark.sql(
+        f"MERGE INTO {spec.table} t\n"
+        f"USING resolved_orphans s\n"
+        f"ON {on}\n"
+        f"WHEN MATCHED THEN UPDATE SET {engine.ORPHAN_COL} = s.{engine.ORPHAN_COL}"
+    )
 
 
 def _dq_counts(checked: DataFrame, rules: list[dq_rules.Rule], spark: SparkSession) -> list[tuple[str, int, int]]:

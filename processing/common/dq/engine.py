@@ -66,9 +66,8 @@ def expression(df: DataFrame, rule: Rule) -> Column:
     if rule.check == "regex":
         condition = F.lit(True)
         for name in rule.columns:
-            ok = F.col(name).rlike(rule.pattern)
-            if rule.allow_null:
-                ok = F.col(name).isNull() | ok
+            matched = F.coalesce(F.col(name).rlike(rule.pattern), F.lit(False))
+            ok = (F.col(name).isNull() | matched) if rule.allow_null else matched
             condition = condition & ok
         return condition
     if rule.check == "expr":
@@ -118,11 +117,38 @@ def reference_counts(df: DataFrame, rules: Sequence[Rule], spark) -> list[tuple[
         if not spark.catalog.tableExists(rule.table):
             raise ValueError(f"rule {rule.id}: reference table {rule.table} does not exist yet; build it first")
         reference = spark.read.format("iceberg").load(rule.table).select(F.col(rule.key).alias("__key"))
-        missing = df.filter(F.expr(rule.where)) if rule.where else df
+        missing = (df.filter(F.expr(rule.where)) if rule.where else df).dropna(subset=list(rule.columns))
         for name in rule.columns:
             missing = missing.join(F.broadcast(reference), F.col(name) == F.col("__key"), "left_anti")
         results.append((rule.id, missing.count()))
     return results
+
+
+ORPHAN_COL = "_dq_orphan"
+
+
+def with_orphan_flag(df: DataFrame, rules: Sequence[Rule], spark) -> DataFrame:
+    """Adds ``_dq_orphan`` (true when any ``exists_in`` reference is missing, §8.3)."""
+    ref_rules = [rule for rule in rules if rule.check == "exists_in"]
+    if not ref_rules:
+        return df
+    out = df.withColumn(ORPHAN_COL, F.lit(False))
+    for idx, rule in enumerate(ref_rules):
+        scope = F.expr(rule.where) if rule.where else F.lit(True)
+        if spark is None or not spark.catalog.tableExists(rule.table):
+            for name in rule.columns:
+                out = out.withColumn(ORPHAN_COL, F.col(ORPHAN_COL) | (scope & F.col(name).isNotNull()))
+            continue
+        reference = spark.read.format("iceberg").load(rule.table).select(F.col(rule.key)).distinct()
+        for col_idx, name in enumerate(rule.columns):
+            alias = f"__ref_key_{idx}_{col_idx}"
+            ref_col = reference.select(F.col(rule.key).alias(alias))
+            out = (
+                out.join(F.broadcast(ref_col), F.col(name) == F.col(alias), "left")
+                .withColumn(ORPHAN_COL, F.col(ORPHAN_COL) | (scope & F.col(name).isNotNull() & F.col(alias).isNull()))
+                .drop(alias)
+            )
+    return out
 
 
 def total_rows(df: DataFrame) -> int:

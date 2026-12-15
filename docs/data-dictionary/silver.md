@@ -48,7 +48,7 @@ One row per customer, from the CRM (`crm.customers`, §4.2). Not partitioned (sm
 | `first_name` | string | no | | trimmed |
 | `last_name` | string | no | | trimmed |
 | `email` | string | yes | Contact email. The CRM v1 API does not validate it, so invalid addresses are caught here (CUS-002). | trimmed, lower-cased |
-| `phone` | string | yes | Free format, as entered. | trimmed (not normalized to E.164, see [Known gaps](#known-gaps)) |
+| `phone` | string | yes | Contact phone number. | normalized to E.164 when parseable; trimmed original otherwise |
 | `date_of_birth` | date | yes | | |
 | `address_line` | string | yes | | trimmed |
 | `city` | string | yes | | trimmed |
@@ -57,6 +57,8 @@ One row per customer, from the CRM (`crm.customers`, §4.2). Not partitioned (sm
 | `created_at` | timestamp | no | When the CRM created the record. | |
 | `updated_at` | timestamp | no | When the CRM last changed it. | |
 | `deleted_at` | timestamp | yes | Set when the customer was soft-deleted. | |
+| `_dq_phone_valid` | boolean | yes | Whether `phone` normalized to E.164 (`null` when `phone` is null). | |
+| `_dq_orphan` | boolean | no | `true` when `country_code` is missing from `silver.country_region`; re-checked on subsequent runs (§8.3). | |
 | + the five Silver columns | | | | |
 
 | Rule | Severity | Check |
@@ -104,6 +106,7 @@ One row per policy (`policy.policies`, §4.3). Not partitioned (small dimension,
 | `created_at` | timestamp | no | | |
 | `updated_at` | timestamp | no | | |
 | `deleted_at` | timestamp | yes | Set when the policy was soft-deleted. | |
+| `_dq_orphan` | boolean | no | `true` when `customer_id` is missing from `silver.customers`; re-checked on subsequent runs (§8.3). | |
 | + the five Silver columns | | | | |
 
 | Rule | Severity | Check |
@@ -131,6 +134,7 @@ One row per billed instalment and its settlement (`payment.payments`, §4.4). Pa
 | `status` | string | no | `PENDING`, `COMPLETED`, `FAILED`, `REFUNDED`. The current state only: a refunded payment shows `REFUNDED`, not `COMPLETED`. | trimmed, upper-cased |
 | `created_at` | timestamp | no | | |
 | `updated_at` | timestamp | no | | |
+| `_dq_orphan` | boolean | no | `true` when `policy_id` is missing from `silver.policies`; re-checked on subsequent runs (§8.3). | |
 | + the five Silver columns | | | `_is_deleted` is always `false` (no soft delete at this source). | |
 
 | Rule | Severity | Check |
@@ -206,19 +210,7 @@ row, so an entity that never rejected anything has none yet. Not partitioned.
 | `failed_rules` | array&lt;string&gt; | The ids of every row-level rule it failed, e.g. `["CUS-002"]`. At least one is an `error` rule; a failed row-level `warn` rule (such as CLM-004) is listed too. |
 | `failure_reasons` | array&lt;string&gt; | One reason per failed rule, in the same order, as `<rule id>: <description>`. |
 | `quarantined_at` | timestamp | When it was (last) written here. |
-| `resolution_status` | string | `OPEN` when written. `FIXED_AT_SOURCE`, `ACCEPTED` and `IGNORED` are set by hand for now (see [Known gaps](#known-gaps)). |
+| `resolution_status` | string | `OPEN` when written. Automatically updated to `FIXED_AT_SOURCE` when a newer valid version of the same business key enters Silver (§8.4); `ACCEPTED` and `IGNORED` may be set manually. |
 
 Re-running the same batches does not add a row twice: a version already here is refreshed while
-it is `OPEN`, and left alone once someone has resolved it.
-
-## Known gaps
-
-Where the build is behind the spec today:
-
-- **No orphan flag on the row.** The spec (§8.3) puts `_dq_orphan = true` on orphaned rows and
-  re-checks them every run. Today the orphan rules (POL-004, PAY-004, CUS-004) are counted in
-  `dq_results` only, and the row carries no flag.
-- **Phone numbers are only trimmed**, not normalized to E.164 (§7.1).
-- **`resolution_status` is not updated automatically.** When a corrected version of a
-  quarantined record arrives, it enters Silver, but its quarantine row stays `OPEN` (§8.4 wants
-  `FIXED_AT_SOURCE`).
+it is `OPEN`, and left alone once someone has resolved it (or once a corrected version resolves it).
