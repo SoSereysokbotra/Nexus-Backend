@@ -510,9 +510,14 @@ def test_every_source_row_is_in_silver_or_quarantined_and_the_exclusions_are_cou
         entity: query(lake, f"SELECT count(*) FROM silver.{entity}")[0][0]
         for entity in ("customers", "policies", "payments", "claims")
     }
+    # CDC deletes leave a soft-deleted tombstone in Silver after the source row is gone;
+    # the active Silver rows are the ones that must match the source.
+    deleted_payments_retained = query(lake, "SELECT count(*) FROM silver.payments WHERE _is_deleted")[0][0]
     for entity, read in src.read.items():
-        assert silver[entity] + len(quarantined[entity]) == read, (
-            f"{entity}: {read} source rows, {silver[entity]} in Silver, {len(quarantined[entity])} quarantined"
+        extra = deleted_payments_retained if entity == "payments" else 0
+        assert silver[entity] - extra + len(quarantined[entity]) == read, (
+            f"{entity}: {read} source rows, {silver[entity]} in Silver ({extra} retained tombstones), "
+            f"{len(quarantined[entity])} quarantined"
         )
 
     known_customers = {c["customer_id"] for c in src.customers}
