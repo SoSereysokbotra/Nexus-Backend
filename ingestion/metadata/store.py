@@ -252,6 +252,21 @@ class MetadataStore:
         ).fetchall()
         return [BatchRun(*row) for row in rows]
 
+    def latest_committed_batch_finished(self, source_system: str, source_entity: str) -> datetime | None:
+        """When the newest COMMITTED extraction batch for an entity finished, if any.
+
+        A successful extraction that found no changes still proves the source was read, so
+        freshness checks use it alongside the latest Silver run.
+        """
+        row = self._conn.execute(
+            """
+            SELECT max(finished_at) FROM batch_runs
+             WHERE source_system = %s AND source_entity = %s AND status = 'COMMITTED'
+            """,
+            (source_system, source_entity),
+        ).fetchone()
+        return row[0] if row else None
+
     # ------------------------------------------------------------ Silver runs (§7.2, §7.3)
 
     def pending_batches(self, source_system: str, source_entity: str) -> list[BatchRun]:
