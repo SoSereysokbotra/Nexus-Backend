@@ -251,7 +251,11 @@ def load_quarantine(
             return 0
         ensure_quarantine_table(spark, quarantine_table, quarantine_location)
         source_columns = list(contract.column_names)
-        (
+        # Materialize the rejected rows: a temp view whose plan still references a catalog table
+        # cannot be planned as the source of a MERGE in Spark 4 (the rejected plan derives from
+        # the Silver table read that drops duplicates). A local checkpoint keeps the data on the
+        # executors and cuts that lineage; a failed micro-batch is replayed from the checkpoint.
+        source = (
             cached.select(
                 F.col("_record_id"),
                 F.col("_batch_id"),
@@ -264,10 +268,14 @@ def load_quarantine(
                 F.lit("OPEN").alias("resolution_status"),
             )
             .dropDuplicates(["_record_id"])
-            .createOrReplaceTempView("stream_quarantine_source")
+            .localCheckpoint(eager=True)
         )
-        spark.sql(tables.quarantine_sql(quarantine_table, "stream_quarantine_source"))
-        return count
+        try:
+            source.createOrReplaceTempView("stream_quarantine_source")
+            spark.sql(tables.quarantine_sql(quarantine_table, "stream_quarantine_source"))
+            return count
+        finally:
+            source.unpersist(blocking=False)
     finally:
         cached.unpersist()
 
