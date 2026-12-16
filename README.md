@@ -10,7 +10,7 @@ locally on one laptop with Docker.
 
 ## Status
 
-Milestones **M1–M4** (Foundation, Data Lake Architecture, Distributed Processing, Streaming and CDC — spec §18):
+Milestones **M1–M4** (Foundation, Data Lake Architecture, Distributed Processing, Streaming and CDC — spec §18) are complete. **M5 (Orchestration)** meets its acceptance criteria; it is complete once its tests pass in CI:
 
 | Part | What exists |
 |---|---|
@@ -23,8 +23,9 @@ Milestones **M1–M4** (Foundation, Data Lake Architecture, Distributed Processi
 | Gold & Trino (M3) | Spark standalone cluster, Hive Metastore, Trino read-only catalog, DQ gate circuit breaker, five Gold datasets (`customer_360`, `monthly_revenue_v2`, `claims_analytics`, `policy_performance`, `payment_delinquency`), reconciliation suite, and Pandas-vs-Spark benchmarks |
 | Streaming & CDC (M4) | Kafka (KRaft), Kafka Connect with Debezium: `payments-cdc` (PostgreSQL table CDC, 3 partitions) and `policy-outbox` (Outbox Event Router). Spark Structured Streaming jobs append to append-only Iceberg Bronze and merge into Silver: `silver.payments` (CDC, cut over from batch) and `silver.policy_events` (facts). DLQ, quarantine, exactly-once epoch checks, nightly Bronze compaction and retention |
 | Data contracts & public data | `contracts/<source>/<entity>.yaml`, OpenAPI specs, and two calibrated public datasets ([data-sources.md](docs/data-sources.md)) |
+| Orchestration (M5) | Airflow 3.4.1 with LocalExecutor, nine DAGs for extraction, Silver/Gold publication, maintenance, streaming health checks and entity backfills; F1/F4/F5/F10 runbooks; a NiFi proof of concept for claims ingestion |
 
-Airflow orchestration (M5), Enterprise Operations/Data API/Monitoring (M6), and Hadoop/Azure (M7) are next.
+The evidence for M5 is in spec §18: three unattended simulated days, a backfill that reproduces the same Gold, and the rehearsed runbooks. Its decisions are [ADR-012](docs/decisions/ADR-012-streaming-as-supervised-service.md), [ADR-014](docs/decisions/ADR-014-airflow-localexecutor.md) and [ADR-026](docs/decisions/ADR-026-nifi-comparison.md). Enterprise Operations/Data API/Monitoring (M6) and Hadoop/Azure (M7) follow.
 
 ## Prerequisites
 
