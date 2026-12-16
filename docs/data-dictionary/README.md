@@ -7,10 +7,8 @@ differs from the spec.
 
 | Page | Tables |
 |---|---|
-| [Silver](silver.md) | `silver.customers`, `silver.country_region`, `silver.policies`, `silver.payments`, `silver.claims`, `silver.claim_status_events`, `silver.quarantine_<entity>` |
+| [Silver](silver.md) | `silver.customers`, `silver.country_region`, `silver.policies`, `silver.payments`, `silver.claims`, `silver.claim_status_events`, `silver.policy_events`, `silver.quarantine_<entity>` |
 | [Gold](gold.md) | `gold.customer_360`, `gold.monthly_revenue_v2`, `gold.claims_analytics`, `gold.policy_performance`, `gold.payment_delinquency`, and the superseded `gold.monthly_revenue` (v1) |
-
-Not built yet, so not described here: `silver.policy_events` (M4).
 
 ## Conventions (all layers)
 
@@ -35,7 +33,7 @@ Not built yet, so not described here: `silver.policy_events` (M4).
 | Term | Meaning |
 |---|---|
 | Business key | The column(s) a row is unique on, e.g. `customer_id`. Silver merges on it. |
-| Source version | `_source_version`: an integer that orders the versions of one record. For a database row it is its `updated_at` in microseconds since 1970-01-01 UTC; for a reference-file row, its ingestion time in microseconds (§5.3, §5.5). |
+| Source version | `_source_version`: an integer that orders the versions of one record. For a database row it is its `updated_at` in microseconds since 1970-01-01 UTC; for a CDC payment row it is the source LSN; for an outbox event, the event id; for a reference-file row, its ingestion time in microseconds (§5.3, §5.5). |
 | Batch | One extraction run of one entity into Bronze, identified by `_batch_id` and listed in `platform_meta.batch_runs`. |
 | Quarantine | Where a record version that fails an `error` rule goes instead of the Silver table (§8.4). |
 | Orphan | A row whose logical reference (e.g. a policy's `customer_id`) is not in Silver. Counted, never deleted (§8.3). |

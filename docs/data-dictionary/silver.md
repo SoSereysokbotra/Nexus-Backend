@@ -193,6 +193,42 @@ For a claim that passes CLM-004, event `1` is `SUBMITTED` and the last event (hi
 `sequence`) has the claim's current `status`. CLM-004 is a `warn` rule, so a claim that fails it
 is still loaded, and its events are as the source recorded them.
 
+## `silver.policy_events`
+
+One row per policy domain event from the transactional outbox (spec §4.3, §5.2, §7.2;
+ADR-020, ADR-025). Append-only: it is a fact table, so an event is never updated or deleted.
+Written by `stream_policy_events` from `bronze.policy_events`; partitioned by
+`months(occurred_at)`. The event contract is `contracts/policy/policy_events.yaml` (v1).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `event_id` | string | no | **Key.** Outbox row UUID; duplicate deliveries of the same id are dropped and counted by `EVT-001`. |
+| `aggregate_id` | string | no | `policy_id` as text; the Kafka message key that keeps one policy's events ordered. |
+| `event_type` | string | no | `PolicyCreated`, `PolicyActivated`, `PolicyLapsed`, `PolicyCancelled`, `PolicyExpired`, `PremiumChanged`. |
+| `event_version` | int | no | Payload schema version; M4 supports version `1` only. |
+| `policy_id` | bigint | yes | Policy identifier decoded from the v1 payload. |
+| `customer_id` | bigint | yes | Logical reference to `silver.customers.customer_id`. |
+| `policy_number` | string | yes | Policy business key from the payload. |
+| `policy_type` | string | yes | Upper-cased policy type. |
+| `premium_amount` | decimal(12,2) | yes | Premium from the payload. |
+| `billing_frequency` | string | yes | Upper-cased billing frequency. |
+| `start_date` | date | yes | Policy start date. |
+| `end_date` | date | yes | Policy end date. |
+| `old_status` | string | yes | Upper-cased status before the transition (`NULL` for `PolicyCreated`). |
+| `new_status` | string | yes | Upper-cased status after the transition. |
+| `effective_date` | date | yes | UTC date of the transition. |
+| `occurred_at` | timestamp | no | When the service committed the outbox row. |
+| `payload` | string (JSON) | no | The raw v1 payload as the service wrote it. |
+
+Plus the five Silver columns of the previous section: `_source_version` is `1` (the merge is
+guarded by `event_id`), `_first_seen_at` is the micro-batch ingestion time, `_last_updated_at` is
+`occurred_at`, `_last_batch_id` is the streaming batch id, and `_is_deleted` is always `false`.
+
+Rules (`data-quality/rules/policy_events.yaml`): `EVT-001` (`warn`) counts duplicate
+`event_id`s that are dropped; `EVT-002` (`error`) quarantines an unknown event type or
+version, or a missing required v1 field; `EVT-003` (`warn`) counts transitions that are not in
+the policy state machine.
+
 ## `silver.quarantine_<entity>`
 
 The record versions that failed at least one `error` rule (§8.4), one table per entity:
