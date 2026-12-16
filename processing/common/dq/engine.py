@@ -86,7 +86,8 @@ def rule_counts(df: DataFrame, rules: Sequence[Rule]) -> list[tuple[str, int, in
         aggregates.append(F.sum(F.when(failed, 0).otherwise(1)).alias(f"passed_{rule.id}"))
         aggregates.append(F.sum(F.when(failed, 1).otherwise(0)).alias(f"failed_{rule.id}"))
     (row,) = df.agg(*aggregates).collect()
-    return [(rule.id, int(row[f"passed_{rule.id}"]), int(row[f"failed_{rule.id}"])) for rule in checks]
+    # sum() over an empty frame is null; a batch with no rows passed and failed nothing.
+    return [(rule.id, int(row[f"passed_{rule.id}"] or 0), int(row[f"failed_{rule.id}"] or 0)) for rule in checks]
 
 
 def unique_counts(df: DataFrame, rules: Sequence[Rule]) -> list[tuple[str, int]]:
