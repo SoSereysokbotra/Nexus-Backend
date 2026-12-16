@@ -67,7 +67,7 @@ services:
     profiles: ["spark"]
     command: ["--version"]          # replaced by the job: `run --rm spark /opt/edl/processing/<job>.py`
     working_dir: /opt/edl
-    environment:
+    environment: &spark-job-env
       S3_ENDPOINT: ${S3_ENDPOINT:?set it in .env}          # http://object-store:9000 inside the network
       S3_REGION: ${S3_REGION:-us-east-1}
       SPARK_STORAGE_ROLE: ${SPARK_STORAGE_ROLE:-BATCH}
@@ -93,7 +93,7 @@ services:
       # The jobs import ingestion.contracts and ingestion.metadata.store from the mounted
       # repository, so the contract and the metadata rules have one implementation (§4, §5).
       PYTHONPATH: /opt/edl
-    volumes:
+    volumes: &spark-job-volumes
       - ../..:/opt/edl:ro
       - spark-events:/tmp/spark-events
     depends_on:
@@ -101,6 +101,23 @@ services:
         condition: service_healthy
     mem_limit: 1536m
     restart: "no"
+
+  # Long-lived sibling of `spark` with the same image, environment, credentials and mounts.
+  # Airflow DAG tasks exec jobs into it (`docker compose exec -T spark-runner ...`), because
+  # `docker compose run` would need host paths that do not exist inside the Airflow container.
+  # `run --rm spark ...` (manual jobs, tests, CI) keeps working exactly as before.
+  spark-runner:
+    image: edl/spark:dev
+    profiles: ["spark"]
+    entrypoint: ["/bin/bash", "-c", "trap 'exit 0' TERM INT; sleep infinity & wait"]
+    working_dir: /opt/edl
+    environment: *spark-job-env
+    volumes: *spark-job-volumes
+    depends_on:
+      spark-worker:
+        condition: service_healthy
+    mem_limit: 1536m
+    restart: unless-stopped
 
 volumes:
   spark-events:
