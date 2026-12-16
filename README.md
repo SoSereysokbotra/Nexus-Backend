@@ -10,7 +10,7 @@ locally on one laptop with Docker.
 
 ## Status
 
-Milestones **M1–M3** (Foundation, Data Lake Architecture, Distributed Processing — spec §18):
+Milestones **M1–M4** (Foundation, Data Lake Architecture, Distributed Processing, Streaming and CDC — spec §18):
 
 | Part | What exists |
 |---|---|
@@ -21,9 +21,10 @@ Milestones **M1–M3** (Foundation, Data Lake Architecture, Distributed Processi
 | File ingestion (M2) | A vendor's files land in `landing/external/`, are validated against their contract and land in Bronze once per checksum; a bad file goes to `_rejected/` with a reason |
 | Silver & DQ (M2) | PySpark + Iceberg merges into current-state Silver tables with E.164 phone normalization, `_dq_orphan` flagging/re-checks, `quarantine_<entity>` (`FIXED_AT_SOURCE` auto-resolution), and `dq_results` metrics |
 | Gold & Trino (M3) | Spark standalone cluster, Hive Metastore, Trino read-only catalog, DQ gate circuit breaker, five Gold datasets (`customer_360`, `monthly_revenue_v2`, `claims_analytics`, `policy_performance`, `payment_delinquency`), reconciliation suite, and Pandas-vs-Spark benchmarks |
+| Streaming & CDC (M4) | Kafka (KRaft), Kafka Connect with Debezium: `payments-cdc` (PostgreSQL table CDC, 3 partitions) and `policy-outbox` (Outbox Event Router). Spark Structured Streaming jobs append to append-only Iceberg Bronze and merge into Silver: `silver.payments` (CDC, cut over from batch) and `silver.policy_events` (facts). DLQ, quarantine, exactly-once epoch checks, nightly Bronze compaction and retention |
 | Data contracts & public data | `contracts/<source>/<entity>.yaml`, OpenAPI specs, and two calibrated public datasets ([data-sources.md](docs/data-sources.md)) |
 
-Streaming/CDC (M4), Airflow orchestration (M5), Enterprise Operations/Data API/Monitoring (M6), and Hadoop/Azure (M7) are next.
+Airflow orchestration (M5), Enterprise Operations/Data API/Monitoring (M6), and Hadoop/Azure (M7) are next.
 
 ## Prerequisites
 
@@ -96,8 +97,19 @@ uv run scripts/drop_external_file.py            # add --defect header to deliver
 uv run python -m ingestion.external external.country_region
 ```
 
-To stop everything, run `docker compose --profile lake --profile apps down`. Add `-v` to
-also delete the data.
+To run the streams (M4), start Kafka, Connect and the Spark stack, configure the CDC roles and
+connectors, then start one streaming job at a time (each takes about 675 MiB):
+
+```bash
+docker compose --profile lake --profile sources --profile apps --profile catalog --profile streaming up -d --wait
+uv run python scripts/init_cdc.py
+docker compose --profile lake --profile sources --profile apps --profile catalog --profile streaming --profile streaming-jobs --profile spark up -d --no-deps stream-payments-cdc
+# or stream-policy-events instead of stream-payments-cdc
+docker compose logs -f stream-payments-cdc-1   # one JSON line per micro-batch
+docker compose stop stream-payments-cdc
+```
+
+To stop everything, run `docker compose --profile lake --profile apps down`. Add `-v` to also delete the data.
 
 ## Tests and checks
 
@@ -109,6 +121,7 @@ also delete the data.
 | Java build, unit and Testcontainers tests, coverage | `cd services && ./mvnw -B -ntp verify` (`mvnw.cmd` in PowerShell) | Docker |
 | Services' API matches `contracts/` | `uv run python scripts/check_openapi_contracts.py` | the `verify` above |
 | Python integration tests: object-store conformance, roles, generator, extractors | `uv run pytest -m integration` | the quick start, steps 1–6 |
+| M4 streaming checks (duplicates, order, replay, DLQ, quarantine, compaction, cutover, batch equivalence) | `uv run pytest -m integration tests/integration/streaming` | the lake, sources, apps, catalog and streaming profiles; Spark container |
 
 CI (`.github/workflows/ci.yml`) runs the first three rows on every push. On pull requests
 it runs everything: `verify`, the API diff, the image builds, and the integration tests
