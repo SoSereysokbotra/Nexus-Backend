@@ -413,7 +413,10 @@ def test_claims_analytics_matches_the_claims_source(lake, src):
 
 
 def test_policy_performance_matches_the_policy_and_claims_sources(lake, src):
-    """Coverage, new and lapsed policies, written and earned premium, claims paid, loss ratio."""
+    """Coverage, new and lapsed policies, written and earned premium, claims paid, loss ratio.
+
+    Nothing dated after the as-of date counts, so a publish for an earlier day reconciles too.
+    """
     as_of = as_of_of(lake, "policy_performance")
     live = src.live_policies
     covered = [(p, span) for p in live if (span := coverage(p, as_of)) is not None]
@@ -438,15 +441,17 @@ def test_policy_performance_matches_the_policy_and_claims_sources(lake, src):
                 earned[(m, kind)] += annual(policy) * ((final - first).days + 1)
     for policy in live:
         kind, status = code(policy["policy_type"]), code(policy["status"])
-        if status != "PENDING" and (key := (month(policy["start_date"]), kind)) in rows:
+        started = policy["start_date"]
+        if status != "PENDING" and started <= as_of and (key := (month(started), kind)) in rows:
             rows[key]["new"] += 1
             rows[key]["written"] += annual(policy)
-        if status == "LAPSED" and (key := (month(policy["updated_at"]), kind)) in rows:
+        ended = utc(policy["updated_at"]).date()
+        if status == "LAPSED" and ended <= as_of and (key := (month(ended), kind)) in rows:
             rows[key]["lapsed"] += 1
     types = src.policy_types
     for claim in src.claims:
         paid_at = first_at(claim, ("PAID",))
-        if paid_at is None or claim["policy_id"] not in types:
+        if paid_at is None or paid_at.date() > as_of or claim["policy_id"] not in types:
             continue
         if (key := (month(paid_at), types[claim["policy_id"]])) in rows:
             rows[key]["paid"] += decimal_or_none(claim.get("approved_amount")) or Decimal(0)
