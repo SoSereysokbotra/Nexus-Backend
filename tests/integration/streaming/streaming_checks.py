@@ -459,7 +459,9 @@ def check_batch_equivalence(checks: Checks, spark: SparkSession) -> None:
     live = silver.filter(~F.col("_is_deleted")).select(*contract.column_names)
     missing = batch.join(silver, "payment_id", "left_anti").count()
     changed = batch.alias("b").join(live.alias("s"), "payment_id").filter("b.updated_at <> s.updated_at").count()
-    same = batch.join(live.select("payment_id", "updated_at"), ["payment_id", "updated_at"], "left_semi")
+    same = batch.join(live.select("payment_id", "updated_at"), ["payment_id", "updated_at"], "left_semi").select(
+        *contract.column_names
+    )
     differing = same.exceptAll(live).count()
     compared = same.count()
     checks.equal(
