@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.19, for review |
+| **Status** | Draft v0.20, for review |
 | **Date** | 2026-12-16 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
@@ -23,6 +23,7 @@
 | **Changes in v0.17** | **Decisions for M3.** ADR-010 **Accepted**: Trino is the first SQL engine and the Hive Metastore the shared Iceberg catalog. Q7 decided: the benchmark runs at 1M and 10M payments on the laptop, 50M on a cloud VM in M7. New §7.4.1 defines every Gold column the M3 datasets publish. The M3 reconciliation compares Gold with the sources minus the records DQ excluded (§18). |
 | **Changes in v0.18** | **M3 as built.** The Spark cluster runs as a standalone master and one worker, the driver in the job's client container; plain Parquet writes use the S3A **magic committer**, because the directory committer kept its record on one machine's disk (§15.4.2). Gold lookups use every Silver row, deleted or not; only counted entities leave deleted records out (§7.4.1). Measured memory of the cluster and Trino, and the Docker VM of the reference laptop (§15.2). M3 acceptance checked: reconciliation, benchmark and optimization, each with its evidence (§18). |
 | **Changes in v0.19** | **M4 as built.** Kafka (KRaft) + Kafka Connect 3.1.3 with Debezium `payments-cdc` (`pgoutput`, 3 partitions) and `policy-outbox` (Outbox Event Router); `stream_payments_cdc` and `stream_policy_events` append to append-only Iceberg Bronze with the `edl.stream-query` / `edl.stream-id` / `edl.stream-epoch` check and merge into Silver; DLQ and quarantine; payments cut over from batch versions with `cutover_payments.py`; nightly compaction and whole-day retention in `maintenance.py`. Two fixes found by the streaming checks: DQ rule counts on an empty micro-batch are 0, and quarantine rows are materialized before the `MERGE` so Spark 4 can plan its source. Live M4 measurements on SeaweedFS: 1,000 payment updates p95 54.6 s to Silver; 25 policy changes → 25 events p95 35.5 s; rollback produced none; killed `policy-service` after commit still delivered; live Bronze compacted to 1 file per day. ADR-025 compares the two CDC styles with these observations. |
+| **Changes in v0.20** | **M5 as built.** Airflow 3.4.1 with the LocalExecutor runs nine DAGs; Spark jobs run one at a time across DAGs through a pool (§9.3). `policy_performance` ignores everything dated after `as_of_date` (§7.4.1). The Hive Metastore expires the table lock of a crashed job (§15.4.2). NiFi compared with Python for claims (§5.4). ADR-012, ADR-014 and ADR-026 **Accepted**. M5 acceptance checked, with evidence (§18). |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -722,6 +723,8 @@ The hash input is the four parts joined by `|`; a composite primary key joins it
 
 Re-implement **claims ingestion** in NiFi (`QueryRecord`/`GetMongo` → `PutS3Object`) and land it in an isolated path `bronze_poc/nifi/claims/`. Compare it with the Python extractor on throughput, ease of change, failure behaviour, observability and testability. Record the outcome in an ADR. This covers the job requirement "POC on integration patterns".
 
+**As built in M5.** `GetMongo` → `CryptographicHashContent` → `PutS3Object`, deployed as code through NiFi's REST API (`ingestion/nifi/claims_poc.py`, `infrastructure/compose/nifi.yml`). It lands the same 1,967 claims as the Python extractor, with identical content. The comparison and the decision to keep Python are in [ADR-026](../decisions/ADR-026-nifi-comparison.md).
+
 ### 5.5 External file ingestion (from M2, ADR-017)
 
 This simulates a third party (a vendor or a data provider) delivering files, which is the third common ingestion pattern alongside database extraction and CDC.
@@ -950,7 +953,7 @@ The table above names the columns; this section says what each one means. These 
 | `avg_processing_days`, `p50_processing_days`, `p90_processing_days` | Over the group's closed claims (Q4); null when none is closed |
 | `open_claims` | The group's claims with no `closed_at` |
 
-**`gold.policy_performance`** — one row per month and `policy_type`, from the first month with coverage to the month of `as_of_date`.
+**`gold.policy_performance`** — one row per month and `policy_type`, from the first month with coverage to the month of `as_of_date`. Nothing dated after `as_of_date` counts: no later start, lapse or claim payment.
 
 | Column | Definition |
 |---|---|
@@ -1114,6 +1117,8 @@ For each batch and entity: if the `error`-severity rejection rate is **> 5%** (c
 | Publish | 2 | 1 min | 15 min |
 
 Every DAG has a duration expectation. Exceeding 2× its median duration raises a "slow pipeline" alert.
+
+Spark jobs run one at a time across all DAGs, through an Airflow pool (`spark`, one slot): the `spark-runner` container has memory for one driver (§15.2).
 
 ### 9.4 Backfill and recovery
 - A backfill is a normal run with an explicit window. It is safe because of deterministic `batch_id`s and `MERGE` semantics.
@@ -1510,6 +1515,7 @@ As built (M3), the jobs run on a **standalone cluster**: a master, one worker (2
 - Postgres stores the catalog: its own `metastore_db`, separate from `platform_meta`. The schema tool creates the schema on first start.
 - The metastore has an **S3A key pair of its own**, the maintenance component's (§6.1). `CREATE NAMESPACE … LOCATION` makes the metastore create the directory itself.
 - The site file holds that key pair and the database password, so `scripts/init_metastore_config.py` generates it from `.env` into the git-ignored `infrastructure/hive/generated/`.
+- It runs Hive's lock clean-up (`AcidHouseKeeperService`), which is off by default in a standalone metastore. Iceberg takes a metastore lock for each commit; without the clean-up, a job that dies while committing blocks its table for ever.
 - Namespace locations are bucket roots **with** the trailing slash (`s3a://silver/`). The metastore turns a bare `s3a://silver` into an empty Hadoop path and refuses it.
 
 **Trino** (`infrastructure/trino/catalog/lake.properties`, `query` profile):
@@ -1614,9 +1620,9 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 | 009 | Custom YAML-driven DQ rules in PySpark | Proposed | Great Expectations or Soda (heavier; can wrap later) |
 | [010](../decisions/ADR-010-trino-and-hive-metastore.md) | **Trino** as the first SQL engine (M3); HiveServer2 in M7. **Hive Metastore 3.1.3** as the shared Iceberg catalog for Spark and Trino (not 4.x, §15.4.2) | **Accepted** (2026-12-14) | Iceberg REST catalog / Nessie; Hive-only from the start |
 | 011 | Soft deletes (`deleted_at`) in batch-ingested sources | Proposed | Periodic full-key reconciliation to detect hard deletes |
-| 012 | Streaming job runs as a long-lived service, supervised by Airflow health checks, **not** as an Airflow task | Proposed | Airflow-launched streaming task (fights Airflow's batch model) |
+| [012](../decisions/ADR-012-streaming-as-supervised-service.md) | Streaming job runs as a long-lived service, supervised by Airflow health checks, **not** as an Airflow task | **Accepted** (2026-12-17) | Airflow-launched streaming task (fights Airflow's batch model) |
 | 013 | UTC everywhere; money as `DECIMAL(12,2)`; single currency (USD) | Proposed | — |
-| 014 | Airflow with LocalExecutor in dev | Proposed | CeleryExecutor (needs Redis and workers, more RAM) |
+| [014](../decisions/ADR-014-airflow-localexecutor.md) | Airflow with LocalExecutor in dev | **Accepted** (2026-12-17) | CeleryExecutor (needs Redis and workers, more RAM) |
 | 015 | Python extractors land Bronze with `pyarrow` (no Spark needed in M1–M2) | Proposed | Spark JDBC extraction (heavier; less control over watermarks) |
 | 016 | **Hybrid data strategy.** A synthetic generator produces all source-system data. Public datasets (Kaggle or open data) are used only to calibrate generator profiles and, optionally, to seed a starting history. Profiles are committed; raw public data is not. | Proposed | Public dataset only (static, single table, unknown defects, too small); purely synthetic with guessed distributions (less realistic) |
 | 017 | External file ingestion through a landing zone, with content-hash deduplication and whole-file reject | Proposed | Loading reference data straight into Silver (skips Bronze and replay); row-level partial loads of bad files |
@@ -1628,6 +1634,7 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 | [023](../decisions/ADR-023-java-21-maven.md) | **Java 21 LTS** (Temurin) and **Maven** (multi-module `pom.xml`, Maven Wrapper) for all Java components. Configuration plan: §15.4.3 and §15.4.4. | **Accepted** (2026-12-11) | Java 25 LTS (newer, smaller ecosystem track record); Gradle (more flexible, but more build logic to learn and maintain) |
 | [024](../decisions/ADR-024-bucket-per-layer.md) | **One bucket per layer** (`landing`, `bronze`, `silver`, `gold`, `platform`) with bucket-scoped permissions from a single access matrix. Answers Q14. | **Accepted** (2026-12-11) | Single `lake` bucket with prefix-scoped policies (not portable to SeaweedFS); one bucket per source system (too many buckets, and layer access is the boundary that matters) |
 | [025](../decisions/ADR-025-cdc-comparison.md) | Keep **table CDC** for `payment_db.public.payments` and the **transactional outbox** for policy domain events, with the M4 comparison of both styles. Builds on ADR-020. | **Accepted** (2026-12-16) | Table CDC for both (consumers coupled to the database schema); outbox for both (application change for row state); dual write to the database and Kafka (loses or invents events) |
+| [026](../decisions/ADR-026-nifi-comparison.md) | Keep **Python** for batch ingestion; the NiFi flow stays a proof of concept (§5.4) | **Accepted** (2026-12-17) | Move batch ingestion to NiFi (windows, batch ids and metadata rebuilt; about 1 GiB of constant memory) |
 
 ---
 
@@ -1737,13 +1744,32 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 
 ### M5 — Orchestration
 **Tasks**
-- Airflow (LocalExecutor); all DAGs from Section 9.1; retries, timeouts and duration alerts; backfill DAG; streaming health check; NiFi POC begins.
+- Airflow (LocalExecutor); all DAGs from Section 9.1; retries, timeouts and duration alerts; backfill DAG; streaming health check; NiFi POC begins. *The POC is built and compared (§5.4, ADR-026).*
 
 **Acceptance criteria**
-- [ ] The complete daily flow runs unattended for 3 consecutive simulated days.
-- [ ] A failed extraction blocks only its dependents; a rerun succeeds without duplicates.
-- [ ] Backfill of an arbitrary 3-day window produces the same Gold as the original runs.
-- [ ] Runbooks F1, F4, F5 and F10 written and rehearsed.
+- [x] The complete daily flow runs unattended for 3 consecutive simulated days. *2026-12-12, 13 and 14, run on 2026-12-16 from 15:07 to 15:48 UTC by `scripts/run_simulated_days.py`; see the table below. The script plays the clock and the customers (120 actions a day through the service APIs) and starts only the containers each step needs, because the 6 GiB VM cannot hold them all. Airflow's scheduler created every run: the scheduled DAGs through `airflow backfill create`, `build_silver` from its assets. No task needed a retry and no batch was left over. Three earlier attempts failed and led to fixes: a reconciliation test that ignored the as-of date, overlapping Spark jobs that exhausted the VM's memory, and too many containers in the traffic step.*
+- [x] A failed extraction blocks only its dependents; a rerun succeeds without duplicates. *F1 rehearsal on 2026-12-16: with `crm-db` stopped, the CRM extraction failed after 4 attempts and its watermark did not move, while Claims ingestion and the `build_silver` run it triggered succeeded. After the restart the one waiting change arrived in one batch (`e8b05ab317c1503f`, 1 row; 1 row upserted into Silver), and reconciliation passed. Details: [rb-source-down.md](../runbooks/rb-source-down.md).*
+- [x] Backfill of an arbitrary 3-day window produces the same Gold as the original runs. *`backfill_entity` for `crm.customers`, 2026-12-13 to 2026-12-16, on 2026-12-16: 3 rows extracted again (`fee948b9ba14a15a`), Silver rebuilt from 12 batches (`b5185266c818065a`: 9,871 rows, 130 quarantined) and every Gold table republished. Row counts and SHA-256 content checksums (`scripts/gold_checksum.py`) are identical before and after for all six tables; see below. One entity and one window were tested.*
+- [x] Runbooks F1, F4, F5 and F10 written and rehearsed. *All on 2026-12-16; times, run ids and snapshot ids are in each runbook. F1: source stopped, isolation and catch-up. F4: stream killed, recovered by the scheduled health check, 1 event delivered once. F5: Spark driver killed while writing, recovered by Airflow's retry. F10: publish blocked by the gate, bad build caught by reconciliation, Iceberg rollback, identical rebuild.*
+
+| Simulated day | Batches (rows) | `build_silver` runs | `customer_360` snapshot (rows) | `payment_delinquency` rows that day | Reconciliation |
+|---|---|---|---|---|---|
+| 2026-12-12 | 6 (129) | 6 | 27853990969935360 (9,910) | 545 | 6 of 6 |
+| 2026-12-13 | 6 (182) | 6 | 76344261094612006 (9,922) | 626 | 6 of 6 |
+| 2026-12-14 | 6 (212) | 6 | 7757239901661165878 (9,931) | 733 | 6 of 6 |
+
+*Backfill comparison:*
+
+| Gold table | Rows | SHA-256 (first 12), before = after | Snapshot written by the backfill |
+|---|---|---|---|
+| `claims_analytics` | 304 | `4a08099f3e03` | 1679080170936965764 |
+| `customer_360` | 9,871 | `268a208f81d9` | 7458448260291972568 |
+| `monthly_revenue` | 185 | `ad46ad9e16ee` | 6004944985073863497 |
+| `monthly_revenue_v2` | 185 | `7641351d7f0b` | 8809443259156450121 |
+| `payment_delinquency` | 3,051 | `4d03fa0e35eb` | 5130034277532913954 |
+| `policy_performance` | 185 | `ee4f894e4e0d` | 418078393369929884 |
+
+*The backfill's own reconciliation task skipped all 6 tests, because Trino was not running, and still reported success. The suite passed 6 of 6 when run afterwards with Trino up. The task now fails when Trino is down.*
 
 ### M6 — Enterprise Operations
 **Tasks**
