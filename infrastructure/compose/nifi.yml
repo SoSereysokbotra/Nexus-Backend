@@ -1,0 +1,44 @@
+# Apache NiFi for the claims-ingestion proof of concept (spec §5.4; M5). Not part of the platform.
+#
+# This file is NOT included by the root docker-compose.yml, so nothing else needs NIFI_PASSWORD
+# and no profile starts NiFi by accident. It joins the running stack's network:
+#     docker compose --env-file .env -f infrastructure/compose/nifi.yml up -d --wait
+#     uv run python -m ingestion.nifi.claims_poc deploy
+#     docker compose --env-file .env -f infrastructure/compose/nifi.yml down -v
+#
+# NiFi needs about 1.2 GiB, so on the reference laptop run it with `sources` and `lake` only.
+# The flow lives in ingestion/nifi/claims_poc.py, not in a volume: `down -v` loses nothing.
+
+name: edl-nifi
+
+services:
+  nifi:
+    # Pinned by tag AND digest; record changes in infrastructure/VERSIONS.md.
+    image: apache/nifi:2.13.0@sha256:bc4f695c6ae29c51b68062a16463fb4f6c93ccac8609e774d5097af0be034672
+    environment:
+      # Listen on the container's network, and accept requests addressed to the published port.
+      NIFI_WEB_HTTPS_HOST: 0.0.0.0
+      NIFI_WEB_PROXY_HOST: localhost:${NIFI_HOST_PORT:-8443}
+      SINGLE_USER_CREDENTIALS_USERNAME: admin
+      SINGLE_USER_CREDENTIALS_PASSWORD: ${NIFI_PASSWORD:?set it in .env, at least 12 characters}
+      # The flow's Mongo URI names this variable, so the flow itself holds no password.
+      CLAIMS_DB_EXTRACT_PASSWORD: ${CLAIMS_DB_EXTRACT_PASSWORD:?set it in .env}
+      NIFI_JVM_HEAP_INIT: 512m
+      NIFI_JVM_HEAP_MAX: 768m
+    ports:
+      - "127.0.0.1:${NIFI_HOST_PORT:-8443}:8443"
+    healthcheck:
+      # Any HTTP answer (401 without a token) means the API is up.
+      test: ["CMD-SHELL", "curl -ks -o /dev/null https://localhost:8443/nifi-api/access/config"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    mem_limit: 1536m
+    networks: [edl]
+    restart: "no"
+
+networks:
+  edl:
+    external: true
+    name: edl_default
