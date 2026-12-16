@@ -1,0 +1,125 @@
+# Airflow (LocalExecutor) + its metadata database (spec §9, §15.2; M5).
+# Included by the root docker-compose.yml.
+#
+# Start it with the rest of the working set:
+#     docker compose --profile lake --profile sources --profile apps --profile catalog \
+#         --profile spark --profile orchestration up -d --build --wait
+#
+# Airflow runs as one container (`airflow standalone`: api-server, scheduler, dag-processor,
+# triggerer) against a dedicated Postgres. DAGs call the platform's Python modules inside
+# this container (the repository is mounted read-only at /opt/edl) and run Spark jobs with
+# `docker compose exec -T spark-runner ...` through the host Docker socket, so the Spark
+# container keeps its own bind mounts and credentials.
+#
+# The UI/API is on 127.0.0.1:${AIRFLOW_HOST_PORT:-8087}. SimpleAuthManager is used by
+# standalone: the user is `admin`; its generated password is printed in the container log
+# on first start (also in /opt/airflow/simple_auth_manager_passwords.json.generated).
+
+x-airflow-env: &airflow-env
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?set it in .env}@airflow-db:5432/airflow
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__CORE__DAGS_FOLDER: /opt/edl/orchestration/dags
+  AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+  AIRFLOW__CORE__DEFAULT_TIMEZONE: UTC
+  # The reference laptop is small; four parallel tasks are enough for the DAGs.
+  AIRFLOW__CORE__PARALLELISM: "4"
+  AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "4"
+  AIRFLOW__API__PORT: "8080"
+  PYTHONPATH: /opt/edl
+  PYTHONDONTWRITEBYTECODE: "1"
+  COMPOSE_PROJECT_NAME: edl
+  # Source databases, reached by service name on the compose network.
+  CRM_DB_HOST: crm-db
+  CRM_DB_HOST_PORT: "5432"
+  CRM_DB_EXTRACT_PASSWORD: ${CRM_DB_EXTRACT_PASSWORD:?set it in .env}
+  POLICY_DB_HOST: policy-db
+  POLICY_DB_HOST_PORT: "5432"
+  POLICY_DB_EXTRACT_PASSWORD: ${POLICY_DB_EXTRACT_PASSWORD:?set it in .env}
+  PAYMENT_DB_HOST: payment-db
+  PAYMENT_DB_HOST_PORT: "5432"
+  PAYMENT_DB_EXTRACT_PASSWORD: ${PAYMENT_DB_EXTRACT_PASSWORD:?set it in .env}
+  CLAIMS_DB_HOST: claims-db
+  CLAIMS_DB_HOST_PORT: "27017"
+  CLAIMS_DB_EXTRACT_PASSWORD: ${CLAIMS_DB_EXTRACT_PASSWORD:?set it in .env}
+  CLAIMS_API_URL: http://claims-service:8084
+  CLAIMS_SOURCE: ${CLAIMS_SOURCE:-api}
+  EXTRACTOR_API_KEY: ${EXTRACTOR_API_KEY:?set it in .env}
+  # Platform metadata and lake storage.
+  PLATFORM_DB_HOST: platform-meta-db
+  PLATFORM_DB_HOST_PORT: "5432"
+  PLATFORM_DB_APP_PASSWORD: ${PLATFORM_DB_APP_PASSWORD:?set it in .env}
+  S3_ENDPOINT: ${S3_ENDPOINT:?set it in .env}
+  # Inside the network the host-facing variable must be the in-network endpoint too.
+  S3_ENDPOINT_HOST: ${S3_ENDPOINT:?set it in .env}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_PATH_STYLE_ACCESS: ${S3_PATH_STYLE_ACCESS:-true}
+  BUCKET_LANDING: ${BUCKET_LANDING:?set it in .env}
+  BUCKET_BRONZE: ${BUCKET_BRONZE:?set it in .env}
+  BUCKET_SILVER: ${BUCKET_SILVER:?set it in .env}
+  BUCKET_GOLD: ${BUCKET_GOLD:?set it in .env}
+  BUCKET_PLATFORM: ${BUCKET_PLATFORM:?set it in .env}
+  S3_ACCESS_KEY_INGESTION: ${S3_ACCESS_KEY_INGESTION:?set it in .env}
+  S3_SECRET_KEY_INGESTION: ${S3_SECRET_KEY_INGESTION:?set it in .env}
+  S3_ACCESS_KEY_MAINTENANCE: ${S3_ACCESS_KEY_MAINTENANCE:?set it in .env}
+  S3_SECRET_KEY_MAINTENANCE: ${S3_SECRET_KEY_MAINTENANCE:?set it in .env}
+  # Streaming health check and Trino-backed reconciliation.
+  KAFKA_CONNECT_URL: http://kafka-connect:8083
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  TRINO_HOST: trino
+  TRINO_HOST_PORT: "8080"
+  STREAM_STALE_SECONDS: ${STREAM_STALE_SECONDS:-300}
+  SILVER_FRESHNESS_MINUTES: ${SILVER_FRESHNESS_MINUTES:-120}
+
+services:
+  airflow-db:
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    profiles: ["orchestration"]
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?set it in .env}
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    mem_limit: 256m
+    restart: unless-stopped
+
+  airflow:
+    build:
+      context: ../docker/airflow
+    image: edl/airflow:dev
+    profiles: ["orchestration"]
+    # The one-slot `spark` pool serialises Spark jobs across DAGs (orchestration.common.SPARK_POOL).
+    # A task whose pool does not exist is never scheduled, so the pool is created before Airflow starts.
+    command:
+      - bash
+      - -c
+      - airflow db migrate && airflow pools set spark 1 "One Spark job at a time" && exec airflow standalone
+    environment:
+      <<: *airflow-env
+    volumes:
+      - ../..:/opt/edl:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - airflow-logs:/opt/airflow/logs
+    ports:
+      - "127.0.0.1:${AIRFLOW_HOST_PORT:-8087}:8080"
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/v2/monitor/health >/dev/null || curl -fsS http://127.0.0.1:8080/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    mem_limit: 1536m
+    restart: unless-stopped
+
+volumes:
+  airflow-db-data:
+  airflow-logs:
