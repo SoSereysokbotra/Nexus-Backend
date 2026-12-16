@@ -179,7 +179,10 @@ def query(conn, sql: str) -> list[tuple]:
 @pytest.fixture(scope="module")
 def lake():
     conn = trino.dbapi.connect(
-        host="127.0.0.1", port=int(os.environ.get("TRINO_HOST_PORT") or 8085), user="edl-reconcile", catalog="lake"
+        host=os.environ.get("TRINO_HOST") or "127.0.0.1",
+        port=int(os.environ.get("TRINO_HOST_PORT") or 8085),
+        user="edl-reconcile",
+        catalog="lake",
     )
     yield conn
     conn.close()

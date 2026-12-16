@@ -22,13 +22,17 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 load_dotenv(REPO_ROOT / ".env")
 
 
+def trino_host() -> str:
+    return os.environ.get("TRINO_HOST") or "127.0.0.1"
+
+
 def trino_port() -> int:
     return int(os.environ.get("TRINO_HOST_PORT") or 8085)
 
 
 def trino_is_up(timeout: float = 2.0) -> bool:
     try:
-        with socket.create_connection(("127.0.0.1", trino_port()), timeout=timeout):
+        with socket.create_connection((trino_host(), trino_port()), timeout=timeout):
             return True
     except OSError:
         return False
@@ -37,4 +41,6 @@ def trino_is_up(timeout: float = 2.0) -> bool:
 @pytest.fixture(autouse=True, scope="session")
 def _query_stack() -> None:
     if not trino_is_up():
+        if os.environ.get("EDL_REQUIRE_TRINO") == "1":  # set by the DAGs: a skipped check is not a passed one
+            pytest.fail("Trino is not reachable, so Gold was not reconciled")
         pytest.skip("Trino is not running; start the query, catalog and lake profiles")
