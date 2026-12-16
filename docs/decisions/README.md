@@ -35,3 +35,4 @@ Each accepted decision gets its own file in this folder. Proposed decisions are 
 | 022 | `data-api-service` serves Gold and backs the dashboard | Proposed |
 | [023](ADR-023-java-21-maven.md) | Java 21 LTS and Maven | **Accepted** (2026-12-11) |
 | [024](ADR-024-bucket-per-layer.md) | One bucket per layer, with bucket-scoped permissions | **Accepted** (2026-12-11) |
+| [025](ADR-025-cdc-comparison.md) | Table CDC for payments and transactional outbox for policy events (M4 comparison) | **Accepted** (2026-12-16) |
