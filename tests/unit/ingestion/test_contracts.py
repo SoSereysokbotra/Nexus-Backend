@@ -23,6 +23,7 @@ def test_every_contract_on_disk_is_valid():
 def test_a_file_contract_has_no_watermark():
     contract = contracts.load("external.country_region")
     assert contract.kind == "file" and contract.is_file
+    assert contract.batch_enabled is True  # land_external_files feeds Silver through build_silver
     assert contract.watermark == ""
     assert not contract.watermarked
     assert contract.primary_key == ("country_code",)

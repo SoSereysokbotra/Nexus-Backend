@@ -302,7 +302,9 @@ def parse(path: Path) -> Contract:
     if unknown_keys:
         raise ContractError(f"{path}: unknown keys {sorted(unknown_keys)}")
 
-    batch_enabled = raw.get("batch_enabled", kind not in ("file", "outbox"))
+    # A file lands in Bronze in batches (ingestion.external) and is built by build_silver;
+    # only outbox contracts are stream-only unless they say otherwise.
+    batch_enabled = raw.get("batch_enabled", kind != "outbox")
     if not isinstance(batch_enabled, bool):
         raise ContractError(f"{path}: 'batch_enabled' must be true or false, got {batch_enabled!r}")
 
