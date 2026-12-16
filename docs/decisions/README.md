@@ -24,7 +24,7 @@ Each accepted decision gets its own file in this folder. Proposed decisions are 
 | 011 | Soft deletes in batch-ingested sources | Proposed |
 | [012](ADR-012-streaming-as-supervised-service.md) | Streaming job as a long-lived service, not an Airflow task | **Accepted** (2026-12-17) |
 | 013 | UTC, `DECIMAL(12,2)`, single currency | Proposed |
-| 014 | Airflow LocalExecutor in dev | Proposed |
+| [014](ADR-014-airflow-localexecutor.md) | Airflow LocalExecutor in dev | **Accepted** (2026-12-17) |
 | 015 | Python extractors land Bronze with pyarrow | Proposed |
 | 016 | Hybrid data strategy (synthetic generator + public-data calibration) | Proposed |
 | 017 | External file ingestion through a landing zone | Proposed |
