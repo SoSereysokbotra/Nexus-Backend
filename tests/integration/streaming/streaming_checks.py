@@ -16,6 +16,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+import traceback
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -74,8 +75,15 @@ class Checks:
         try:
             check(self, spark)
         except Exception as err:  # noqa: BLE001
-            self.results.append({"check": check.__name__, "status": "FAILED", "error": f"{type(err).__name__}: {err}"})
-            print(json.dumps(self.results[-1])[:3000], flush=True)
+            self.results.append(
+                {
+                    "check": check.__name__,
+                    "status": "FAILED",
+                    "error": f"{type(err).__name__}: {err}",
+                    "traceback": traceback.format_exc(),
+                }
+            )
+            print(json.dumps(self.results[-1]), flush=True)
 
 
 def drop_scratch(spark: SparkSession) -> None:
