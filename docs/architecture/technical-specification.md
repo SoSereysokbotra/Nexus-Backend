@@ -3,8 +3,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.18, for review |
-| **Date** | 2026-12-14 |
+| **Status** | Draft v0.19, for review |
+| **Date** | 2026-12-16 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
 | **Changes in v0.4** | **Decisions approved:** Q1: MinIO by default, SeaweedFS as fallback, S3 API only (ADR-002 **Accepted**). Q3: CDC Bronze tables are append-only Apache Iceberg (ADR-003 **Accepted**, amended). Q13: Java 21 LTS with Maven (ADR-023 **Accepted**). New §15.4 configuration plans covering storage, Spark/Iceberg and the Maven build. ADR files created in `docs/decisions/`. Q14 (bucket layout) raised by the storage decision. |
@@ -22,6 +22,7 @@
 | **Changes in v0.16** | **M2 acceptance checked against the running stack** (§18 M2): seven criteria met, one open, each with its evidence, on a lake rebuilt from a fresh seed. The generator now injects age defects that CUS-003 catches exactly (§4.6.6). |
 | **Changes in v0.17** | **Decisions for M3.** ADR-010 **Accepted**: Trino is the first SQL engine and the Hive Metastore the shared Iceberg catalog. Q7 decided: the benchmark runs at 1M and 10M payments on the laptop, 50M on a cloud VM in M7. New §7.4.1 defines every Gold column the M3 datasets publish. The M3 reconciliation compares Gold with the sources minus the records DQ excluded (§18). |
 | **Changes in v0.18** | **M3 as built.** The Spark cluster runs as a standalone master and one worker, the driver in the job's client container; plain Parquet writes use the S3A **magic committer**, because the directory committer kept its record on one machine's disk (§15.4.2). Gold lookups use every Silver row, deleted or not; only counted entities leave deleted records out (§7.4.1). Measured memory of the cluster and Trino, and the Docker VM of the reference laptop (§15.2). M3 acceptance checked: reconciliation, benchmark and optimization, each with its evidence (§18). |
+| **Changes in v0.19** | **M4 as built.** Kafka (KRaft) + Kafka Connect 3.1.3 with Debezium `payments-cdc` (`pgoutput`, 3 partitions) and `policy-outbox` (Outbox Event Router); `stream_payments_cdc` and `stream_policy_events` append to append-only Iceberg Bronze with the `edl.stream-query` / `edl.stream-id` / `edl.stream-epoch` check and merge into Silver; DLQ and quarantine; payments cut over from batch versions with `cutover_payments.py`; nightly compaction and whole-day retention in `maintenance.py`. Two fixes found by the streaming checks: DQ rule counts on an empty micro-batch are 0, and quarantine rows are materialized before the `MERGE` so Spark 4 can plan its source. Live M4 measurements on SeaweedFS: 1,000 payment updates p95 54.6 s to Silver; 25 policy changes → 25 events p95 35.5 s; rollback produced none; killed `policy-service` after commit still delivered; live Bronze compacted to 1 file per day. ADR-025 compares the two CDC styles with these observations. |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -1328,7 +1329,7 @@ Not everything runs at once. Services are grouped into compose profiles.
 | `spark` | Spark master + 1 worker (2 cores, 2–3 GB) | ~3.0 GB (measured in M3: master ≈ 250 MiB and worker ≈ 265 MiB idle; at the 10M-payment benchmark the worker peaked at 2.3 GiB of its 2.5 GiB limit and the driver container at 0.7 GiB) |
 | `catalog` | Hive Metastore (+ its Postgres DB) | ~0.8 GB (measured in M2 after a Silver build: metastore ≈ 150–215 MiB of a 1 GiB limit, its Postgres ≈ 55–100 MiB of 256 MiB) |
 | `query` | Trino (single node), `data-api-service` | ~1.9–2.4 GB (measured in M3: Trino ≈ 960 MiB of its 1.5 GiB limit after queries) |
-| `streaming` | Kafka (KRaft, 1 broker), Kafka Connect + Debezium | ~2.0 GB |
+| `streaming` | Kafka (KRaft, 1 broker), Kafka Connect + Debezium | ~2.0 GB (measured in M4: Kafka ≈ 298 MiB, Connect ≈ 268 MiB of 768 MiB limits; one streaming job ≈ 684 MiB of 1 GiB) |
 | `orchestration` | Airflow (LocalExecutor) + metadata DB | ~2.0 GB |
 | `monitoring` | Prometheus, Grafana, Alertmanager, exporters | ~0.7 GB |
 
@@ -1598,7 +1599,7 @@ Defined in `infrastructure/compose/apps.yml`; one image per service from the §1
 
 ## 16. Architecture decision records
 
-Each record becomes its own file under `docs/decisions/` once accepted. Index: [docs/decisions/README.md](../decisions/README.md). **Accepted so far: ADR-002, ADR-003, ADR-010, ADR-023, ADR-024.**
+Each record becomes its own file under `docs/decisions/` once accepted. Index: [docs/decisions/README.md](../decisions/README.md). **Accepted so far: ADR-002, ADR-003, ADR-010, ADR-023, ADR-024, ADR-025.**
 
 | ADR | Decision | Status | Alternatives considered |
 |---|---|---|---|
@@ -1626,6 +1627,7 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 | 022 | `data-api-service` serves Gold through Trino JDBC, read-only, with role-based PII masking and caching; it doubles as the management-dashboard backend. Answers Q9 (backend). | Proposed | Separate FastAPI dashboard backend (duplicate effort); Superset only (no application-facing access) |
 | [023](../decisions/ADR-023-java-21-maven.md) | **Java 21 LTS** (Temurin) and **Maven** (multi-module `pom.xml`, Maven Wrapper) for all Java components. Configuration plan: §15.4.3 and §15.4.4. | **Accepted** (2026-12-11) | Java 25 LTS (newer, smaller ecosystem track record); Gradle (more flexible, but more build logic to learn and maintain) |
 | [024](../decisions/ADR-024-bucket-per-layer.md) | **One bucket per layer** (`landing`, `bronze`, `silver`, `gold`, `platform`) with bucket-scoped permissions from a single access matrix. Answers Q14. | **Accepted** (2026-12-11) | Single `lake` bucket with prefix-scoped policies (not portable to SeaweedFS); one bucket per source system (too many buckets, and layer access is the boundary that matters) |
+| [025](../decisions/ADR-025-cdc-comparison.md) | Keep **table CDC** for `payment_db.public.payments` and the **transactional outbox** for policy domain events, with the M4 comparison of both styles. Builds on ADR-020. | **Accepted** (2026-12-16) | Table CDC for both (consumers coupled to the database schema); outbox for both (application change for row state); dual write to the database and Kafka (loses or invents events) |
 
 ---
 
@@ -1720,18 +1722,18 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - Transactional outbox in `policy-service`; `policy-outbox` connector with the Outbox Event Router; `stream_policy_events` → Bronze + `silver.policy_events`; table-CDC vs outbox comparison ADR.
 
 **Acceptance criteria**
-- [ ] A payment updated `PENDING → COMPLETED` in Postgres appears in `silver.payments` within **≤ 60 s p95** (measured over ≥ 1,000 events, using `edl_stream_event_latency_seconds`).
-- [ ] Inserts, updates and **deletes** are all reflected correctly in Silver.
-- [ ] Bronze CDC tables are provably **append-only**: a test inspects the Iceberg snapshot history and finds only `append` (streaming), `replace` (compaction) and `delete` (whole-partition retention) operations, with no `overwrite`.
-- [ ] Re-running a micro-batch epoch (forced replay) adds no rows to Bronze, thanks to the `edl.stream-epoch` check.
-- [ ] After nightly compaction, the previous day's CDC Bronze partition has ≤ 10 data files per stream.
-- [ ] Conformance items 5–7 (Iceberg, streaming checkpoints, Trino) pass on the active backend (SeaweedFS).
-- [ ] Injected duplicates and out-of-order replays do not change the final Silver state (test).
-- [ ] Malformed events land in the DLQ; the stream keeps running.
-- [ ] Killing and restarting the streaming job loses no events and creates no duplicates.
-- [ ] A Debezium snapshot plus streaming gives the same Silver state as the M3 batch path did for the same data.
-- [ ] Every committed policy status change produces exactly one event in `silver.policy_events` (after deduplication) within ≤ 60 s p95; a rolled-back transaction produces none (test).
-- [ ] Killing `policy-service` immediately after a commit still delivers the event (F12).
+- [x] A payment updated `PENDING → COMPLETED` in Postgres appears in `silver.payments` within **≤ 60 s p95** (measured over ≥ 1,000 events, using `edl_stream_event_latency_seconds`). *1,000 updates through `POST /v1/payments/{id}/complete` (2026-12-16): stream log `latency_to_silver` p95 **54.6 s**, p50 49.5 s, max 55.6 s over 1,000 events (15 s trigger; `latency` at ingestion p95 19.4 s).*
+- [x] Inserts, updates and **deletes** are all reflected correctly in Silver. *`streaming_checks.py`: `payments/insert-update-delete` and `payments/a-late-insert-does-not-undo-a-delete` pass; a delete arriving before its insert becomes a tombstone.*
+- [x] Bronze CDC tables are provably **append-only**: a test inspects the Iceberg snapshot history and finds only `append` (streaming), `replace` (compaction) and `delete` (whole-partition retention) operations, with no `overwrite`. *`payments/bronze-only-appends`, `events/bronze-only-appends`, `maintenance/bronze-history-has-no-overwrite`; live `payments_cdc` snapshots: 10 `append`, 2 `replace`; `policy_events`: 3 `append`, 1 `replace`.*
+- [x] Re-running a micro-batch epoch (forced replay) adds no rows to Bronze, thanks to the `edl.stream-epoch` check. *`payments/replayed-epoch-adds-no-bronze-rows` (Bronze stays at 7 rows) and `events/a-replayed-epoch-is-not-a-duplicate-delivery` pass.*
+- [x] After nightly compaction, the previous day's CDC Bronze partition has ≤ 10 data files per stream. *`maintenance/compaction-leaves-at-most-10-files` (14 → 1 files); live maintenance on 2026-12-16: `payments_cdc` and `policy_events` have 1 file per day, both days (2026-12-15, 2026-12-16).*
+- [x] Conformance items 5–7 (Iceberg, streaming checkpoints, Trino) pass on the active backend (SeaweedFS). *Item 5: Iceberg create, append, `MERGE`, compaction and snapshot expiry in `streaming_checks.py`. Item 6: the live stream was stopped, 100 payments changed, restarted and processed all 100 with no duplicates. Item 7: Trino read the Spark-written Iceberg tables (`silver.payments` 157,905 rows, `silver.policy_events` 35 rows, 35 distinct).*
+- [x] Injected duplicates and out-of-order replays do not change the final Silver state (test). *`payments/duplicates-change-nothing` and `payments/reverse-order-gives-the-same-state` pass; the reverse order keeps a deleted payment deleted.*
+- [x] Malformed events land in the DLQ; the stream keeps running. *`payments/poison-goes-to-the-dlq-and-the-rest-arrives`, `payments/dlq-names-each-reason`, `payments/dlq-keeps-the-raw-bytes`, `events/poison-goes-to-the-dlq` pass.*
+- [x] Killing and restarting the streaming job loses no events and creates no duplicates. *Live: stopped `stream-payments-cdc`, completed 100 payments, restarted; epoch 9 processed `good=100`, `silver_upserted=100`; Silver holds 157,905 rows and 157,905 distinct `payment_id`.*
+- [x] A Debezium snapshot plus streaming gives the same Silver state as the M3 batch path did for the same data. *`equivalence/cdc-equals-batch`: 157,665 batch rows compared with Silver, 157,665 equal, 0 missing, 0 differing, 0 non-CDC versions.*
+- [x] Every committed policy status change produces exactly one event in `silver.policy_events` (after deduplication) within ≤ 60 s p95; a rolled-back transaction produces none (test). *Live: 10 created, 10 activated, 5 lapsed → 25 events, `silver_appended=25`, p95 35.5 s (p50 34.9 s); rolled-back outbox insert with event id `…bad` has 0 rows in Silver; `events/duplicates-in-a-batch-are-dropped-and-counted`, `events/a-redelivery-in-a-later-batch-is-dropped-and-counted` pass.*
+- [x] Killing `policy-service` immediately after a commit still delivers the event (F12). *Live: policy 80053 committed through `POST /v1/policies`, `policy-service` stopped immediately; `stream_policy_events` epoch 2 delivered the event (`good=1`, `silver_appended=1`) while the service was down.*
 
 ### M5 — Orchestration
 **Tasks**
