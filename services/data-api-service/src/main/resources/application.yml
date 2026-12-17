@@ -1,0 +1,54 @@
+# data-api-service (spec §7.6, ADR-022). Secrets come from the environment only (§13).
+# In Docker, compose passes them from .env; on the host, use the `local` profile.
+
+spring:
+  application:
+    name: data-api-service
+  threads:
+    virtual:
+      enabled: true                       # I/O-bound: waits on Trino and PostgreSQL
+  jackson:
+    default-property-inclusion: always    # a null field is sent as null, as the contract shows it
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true                     # /actuator/health/readiness for the compose healthcheck
+  health:
+    db:
+      enabled: false                      # Trino being down is a stale or 503 answer, not a dead service
+
+nexus:
+  security:
+    api-keys:
+      # A blank key disables that role: every request presenting a key for it gets 401.
+      analyst: ${ANALYST_API_KEY:}
+      support-agent: ${SUPPORT_AGENT_API_KEY:}
+  data-api:
+    freshness-limit: 48h                  # two daily publishes (§9.1)
+    cache-ttl: 24h                        # the Gold refresh period; a new snapshot evicts sooner
+    snapshot-poll-interval: 1m
+    gate-threshold: 0.05                  # §8.5
+    rules-directory: ${DQ_RULES_DIR:/opt/edl/data-quality/rules}
+    stream-stale-after: 15m
+    connect:
+      url: ${KAFKA_CONNECT_URL:http://kafka-connect:8083}
+    meta:
+      # platform_extract: SELECT only, sessions read-only by default (§13, 001_platform_meta.sql).
+      url: jdbc:postgresql://${PLATFORM_META_DB_HOST:platform-meta-db}:${PLATFORM_META_DB_PORT:5432}/platform_meta
+      username: platform_extract
+      password: ${PLATFORM_DB_EXTRACT_PASSWORD:}
+    trino:
+      # Trino has no login here: the user name picks the rules in infrastructure/trino/rules.json.
+      url: jdbc:trino://${TRINO_HOST:trino}:${TRINO_PORT:8080}/lake
+      user: data-api
+      pii-user: data-api-pii

@@ -1,0 +1,20 @@
+# Running on the host against the compose stack (`lake`, `query`, `streaming` profiles):
+#   ./mvnw -pl data-api-service spring-boot:run -Dspring-boot.run.profiles=local
+# Reads passwords and API keys from the repository's .env (git-ignored). The working
+# directory of spring-boot:run is the module folder, hence ../../.
+spring:
+  config:
+    import: optional:file:../../.env[.properties]
+
+server:
+  port: ${DATA_API_HOST_PORT:8080}
+
+nexus:
+  data-api:
+    rules-directory: ../../data-quality/rules
+    connect:
+      url: http://127.0.0.1:${KAFKA_CONNECT_HOST_PORT:8086}
+    meta:
+      url: jdbc:postgresql://127.0.0.1:${PLATFORM_DB_HOST_PORT:5436}/platform_meta
+    trino:
+      url: jdbc:trino://127.0.0.1:${TRINO_HOST_PORT:8085}/lake

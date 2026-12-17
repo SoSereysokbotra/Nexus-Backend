@@ -1,0 +1,10 @@
+# A test copy of two rule shapes from data-quality/rules (spec §8.1).
+- id: PAY-001
+  entity: payments
+  check: expr
+  expression: amount > 0
+  severity: error
+- id: PAY-004
+  entity: payments
+  check: exists_in
+  severity: warn

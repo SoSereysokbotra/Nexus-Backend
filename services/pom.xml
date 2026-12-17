@@ -26,6 +26,7 @@
         <module>policy-service</module>
         <module>payment-service</module>
         <module>claims-service</module>
+        <module>data-api-service</module>
     </modules>
 
     <properties>
