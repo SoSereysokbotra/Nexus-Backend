@@ -112,6 +112,8 @@ jobs:
           uv run scripts/drop_external_file.py
           uv run python -m ingestion.external external.country_region
           uv run python -m ingestion.extract --all
+          # Payments are streamed from M4 (§3.3). This lake has no stream, so load them in batch.
+          uv run python -m ingestion.extract payment.payments --allow-disabled
       - name: Stop Java apps before starting Spark, Catalog and Trino
         run: docker compose --profile apps stop customer-service policy-service payment-service claims-service
       - name: Start Spark, Hive Metastore and Trino
@@ -121,6 +123,7 @@ jobs:
       - name: Build Silver and Gold
         run: |
           docker compose --profile spark,catalog,lake run --rm spark /opt/edl/processing/silver/build.py --tables all
+          docker compose --profile spark,catalog,lake run --rm spark /opt/edl/processing/silver/build.py --tables payments --allow-disabled
           docker compose --profile spark,catalog,lake run --rm spark /opt/edl/processing/gold/build.py --dataset all
       - name: Unit, Silver DQ/lake checks and Gold reconciliation tests
         run: |
