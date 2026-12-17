@@ -17,6 +17,8 @@ import org.springframework.util.StringUtils;
  *       simulator: ${SIMULATOR_API_KEY}
  *       extractor: ${EXTRACTOR_API_KEY}
  *       admin: ${ADMIN_API_KEY}
+ *       analyst: ${ANALYST_API_KEY}            # data-api-service only
+ *       support-agent: ${SUPPORT_AGENT_API_KEY}
  * </pre>
  *
  * A role with a blank key is treated as not configured. These are source-system
@@ -57,6 +59,8 @@ public class ApiKeyProperties {
             case SIMULATOR -> this.apiKeys.getSimulator();
             case EXTRACTOR -> this.apiKeys.getExtractor();
             case ADMIN -> this.apiKeys.getAdmin();
+            case ANALYST -> this.apiKeys.getAnalyst();
+            case SUPPORT_AGENT -> this.apiKeys.getSupportAgent();
         };
     }
 
@@ -67,6 +71,10 @@ public class ApiKeyProperties {
         private String extractor;
 
         private String admin;
+
+        private String analyst;
+
+        private String supportAgent;
 
         public String getSimulator() {
             return this.simulator;
@@ -90,6 +98,22 @@ public class ApiKeyProperties {
 
         public void setAdmin(String admin) {
             this.admin = admin;
+        }
+
+        public String getAnalyst() {
+            return this.analyst;
+        }
+
+        public void setAnalyst(String analyst) {
+            this.analyst = analyst;
+        }
+
+        public String getSupportAgent() {
+            return this.supportAgent;
+        }
+
+        public void setSupportAgent(String supportAgent) {
+            this.supportAgent = supportAgent;
         }
     }
 }

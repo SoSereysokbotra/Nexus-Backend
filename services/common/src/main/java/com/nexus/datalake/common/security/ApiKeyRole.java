@@ -10,6 +10,8 @@ import java.util.Optional;
  * <li>{@code simulator}: write access to the business endpoints</li>
  * <li>{@code extractor}: read-only access to the Claims extraction API</li>
  * <li>{@code admin}: admin and chaos endpoints, only under the {@code chaos} profile</li>
+ * <li>{@code analyst}: the Data API, with personal data masked (§7.6)</li>
+ * <li>{@code support_agent}: the Data API, and the unmasked email in the Customer 360 (§7.6)</li>
  * </ul>
  */
 public enum ApiKeyRole {
@@ -18,7 +20,11 @@ public enum ApiKeyRole {
 
     EXTRACTOR("extractor"),
 
-    ADMIN("admin");
+    ADMIN("admin"),
+
+    ANALYST("analyst"),
+
+    SUPPORT_AGENT("support_agent");
 
     private final String value;
 

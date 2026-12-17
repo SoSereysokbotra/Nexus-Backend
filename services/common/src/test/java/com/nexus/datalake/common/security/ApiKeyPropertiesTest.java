@@ -55,6 +55,10 @@ class ApiKeyPropertiesTest {
         assertThat(ApiKeyRole.EXTRACTOR.value()).isEqualTo("extractor");
         assertThat(ApiKeyRole.ADMIN.value()).isEqualTo("admin");
         assertThat(ApiKeyRole.ADMIN.authority()).isEqualTo("ROLE_ADMIN");
+        assertThat(ApiKeyRole.ANALYST.value()).isEqualTo("analyst");
+        assertThat(ApiKeyRole.SUPPORT_AGENT.value()).isEqualTo("support_agent");
+        assertThat(ApiKeyRole.SUPPORT_AGENT.authority()).isEqualTo("ROLE_SUPPORT_AGENT");
+        assertThat(ApiKeyRole.fromValue("support_agent")).contains(ApiKeyRole.SUPPORT_AGENT);
         assertThat(ApiKeyRole.fromValue("Extractor")).contains(ApiKeyRole.EXTRACTOR);
         assertThat(ApiKeyRole.fromValue("unknown")).isEmpty();
     }

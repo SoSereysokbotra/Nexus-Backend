@@ -26,7 +26,8 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Authenticates requests that carry an {@code Authorization: ApiKey <key>} header and
+ * Authenticates requests that carry an {@code Authorization: ApiKey <key>} or an
+ * {@code X-API-Key: <key>} header and
  * publishes the matching {@link ApiKeyRole} as a Spring Security authority.
  *
  * <p>The filter only authenticates. Which endpoint requires which role belongs to the
@@ -47,6 +48,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 
     public static final String SCHEME = "ApiKey";
+
+    /** The header the Data API contract names ({@code contracts/data-api/data-api-v1.yaml}). */
+    public static final String API_KEY_HEADER = "X-API-Key";
 
     private static final AuthenticationTrustResolver TRUST_RESOLVER = new AuthenticationTrustResolverImpl();
 
@@ -74,18 +78,26 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
         }
 
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (!StringUtils.hasText(header)) {
+        String apiKeyHeader = request.getHeader(API_KEY_HEADER);
+        if (!StringUtils.hasText(header) && !StringUtils.hasText(apiKeyHeader)) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        String[] parts = header.trim().split("\\s+", 2);
-        if (parts.length != 2 || !SCHEME.equalsIgnoreCase(parts[0])) {
-            reject(request, response, "Malformed API key");
-            return;
+        String key;
+        if (StringUtils.hasText(header)) {
+            String[] parts = header.trim().split("\\s+", 2);
+            if (parts.length != 2 || !SCHEME.equalsIgnoreCase(parts[0])) {
+                reject(request, response, "Malformed API key");
+                return;
+            }
+            key = parts[1];
+        }
+        else {
+            key = apiKeyHeader.trim();
         }
 
-        Optional<ApiKeyRole> role = this.properties.roleFor(parts[1]);
+        Optional<ApiKeyRole> role = this.properties.roleFor(key);
         if (role.isEmpty()) {
             reject(request, response, "Unknown API key");
             return;

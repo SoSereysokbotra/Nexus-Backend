@@ -39,6 +39,8 @@ class ApiKeyAuthenticationFilterTest {
         this.properties.getApiKeys().setSimulator("simulator-key");
         this.properties.getApiKeys().setExtractor("extractor-key");
         this.properties.getApiKeys().setAdmin("admin-key");
+        this.properties.getApiKeys().setAnalyst("analyst-key");
+        this.properties.getApiKeys().setSupportAgent("support-key");
         this.filter = new ApiKeyAuthenticationFilter(this.properties, this.objectMapper);
     }
 
@@ -164,6 +166,39 @@ class ApiKeyAuthenticationFilterTest {
         assertThat(seen.get().getAuthorities())
                 .extracting(authority -> authority.getAuthority())
                 .containsExactly("ROLE_SIMULATOR");
+    }
+
+    @Test
+    void acceptsTheKeyInTheXApiKeyHeader() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v1/datasets");
+        request.addHeader(ApiKeyAuthenticationFilter.API_KEY_HEADER, "analyst-key");
+        AtomicReference<Authentication> seen = new AtomicReference<>();
+
+        this.filter.doFilter(request, new MockHttpServletResponse(), captureAuthentication(seen));
+
+        assertThat(seen.get().getPrincipal()).isEqualTo(ApiKeyRole.ANALYST);
+    }
+
+    @Test
+    void rejectsAnUnknownKeyInTheXApiKeyHeader() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v1/datasets");
+        request.addHeader(ApiKeyAuthenticationFilter.API_KEY_HEADER, "nope");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean called = new AtomicBoolean();
+
+        this.filter.doFilter(request, response, (req, res) -> called.set(true));
+
+        assertThat(called).isFalse();
+        assertThat(response.getStatus()).isEqualTo(401);
+    }
+
+    @Test
+    void mapsTheSupportAgentRole() throws Exception {
+        AtomicReference<Authentication> seen = new AtomicReference<>();
+
+        this.filter.doFilter(requestWithKey("support-key"), new MockHttpServletResponse(), captureAuthentication(seen));
+
+        assertThat(seen.get().getPrincipal()).isEqualTo(ApiKeyRole.SUPPORT_AGENT);
     }
 
     private static MockHttpServletRequest requestWithKey(String key) {
