@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import com.nexus.datalake.dataapi.cache.GoldCache;
+import com.nexus.datalake.dataapi.cache.TrinoAvailableEvent;
 import com.nexus.datalake.dataapi.config.DataApiProperties;
 import com.nexus.datalake.dataapi.domain.FreshnessPolicy;
 import com.nexus.datalake.dataapi.domain.Paging;
@@ -191,6 +192,23 @@ class PlatformServicesTest {
         assertThat(StreamService.connectorCheck("c", ConnectorState.unreachable()).status()).isEqualTo(StreamService.DOWN);
         assertThat(StreamService.connectorCheck("c", ConnectorState.notChecked()).status())
                 .isEqualTo(StreamService.DEGRADED);
+    }
+
+    @Test
+    void theWarmupBuildsTheSummaryAndSurvivesAFailure() {
+        when(this.meta.runCounts(any())).thenReturn(new MetaRepository.RunCounts(0, 0, 0, 0));
+        when(this.meta.lastGoldJob()).thenReturn(List.of());
+        when(this.gold.snapshots(anyCollection())).thenReturn(Map.of());
+        when(this.meta.exclusions()).thenReturn(Map.of());
+        when(this.gold.lastBronzeCommit(any())).thenReturn(Optional.empty());
+        when(this.gold.quarantineByStatus()).thenReturn(Map.of());
+        TrinoWarmup warmup = new TrinoWarmup(this.platform);
+        warmup.warm(new TrinoAvailableEvent());
+        verify(this.gold).quarantineByStatus();
+
+        when(this.gold.quarantineByStatus()).thenThrow(new QueryTimeoutException("cold"));
+        warmup.warm(new TrinoAvailableEvent());
+        verify(this.gold, org.mockito.Mockito.times(2)).quarantineByStatus();
     }
 
     @Test

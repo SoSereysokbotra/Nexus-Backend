@@ -11,6 +11,7 @@ import com.nexus.datalake.dataapi.service.Catalogue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -31,26 +32,50 @@ public class SnapshotWatcher {
 
     private final GoldCache cache;
 
+    private final ApplicationEventPublisher events;
+
     private final Map<String, String> seen = new HashMap<>();
 
-    public SnapshotWatcher(GoldRepository gold, Catalogue catalogue, GoldCache cache) {
+    private volatile boolean reachable;
+
+    public SnapshotWatcher(GoldRepository gold, Catalogue catalogue, GoldCache cache, ApplicationEventPublisher events) {
         this.gold = gold;
         this.catalogue = catalogue;
         this.cache = cache;
+        this.events = events;
     }
 
-    @Scheduled(fixedDelayString = "${nexus.data-api.snapshot-poll-interval:PT1M}",
-            initialDelayString = "${nexus.data-api.snapshot-poll-interval:PT1M}")
-    public void poll() {
+    /**
+     * Runs at start, then every interval. When Trino answers for the first time, or again after
+     * being unreachable, it publishes {@link TrinoAvailableEvent}, so that the slow first queries
+     * of a cold Trino are paid in the background and not by a reader.
+     */
+    @Scheduled(fixedDelayString = "${nexus.data-api.snapshot-poll-interval:PT1M}")
+    public synchronized void poll() {
         Map<String, GoldSnapshot> current;
         try {
             current = this.gold.snapshots(this.catalogue.names());
         }
         catch (DataAccessException exception) {
+            this.reachable = false;
             log.debug("Snapshot poll skipped, Trino did not answer: {}", exception.getMostSpecificCause().getMessage());
             return;
         }
+        boolean cameBack = !this.reachable;
+        this.reachable = true;
         check(current);
+        if (cameBack) {
+            this.events.publishEvent(new TrinoAvailableEvent());
+        }
+    }
+
+    /** While Trino is unreachable, polls this often instead, so its return is noticed soon. */
+    @Scheduled(fixedDelayString = "${nexus.data-api.snapshot-retry-interval:PT10S}",
+            initialDelayString = "${nexus.data-api.snapshot-retry-interval:PT10S}")
+    public void retryWhileUnreachable() {
+        if (!this.reachable) {
+            poll();
+        }
     }
 
     /**

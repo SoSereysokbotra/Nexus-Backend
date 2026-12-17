@@ -36,7 +36,7 @@ nexus:
   data-api:
     freshness-limit: 48h                  # two daily publishes (§9.1)
     cache-ttl: 24h                        # the Gold refresh period; a new snapshot evicts sooner
-    snapshot-poll-interval: 1m
+    snapshot-poll-interval: 1m            # the first poll runs at start and warms Trino
     connector-poll-interval: 30s          # Kafka Connect is read in the background, never in a request
     gate-threshold: 0.05                  # §8.5
     rules-directory: ${DQ_RULES_DIR:/opt/edl/data-quality/rules}

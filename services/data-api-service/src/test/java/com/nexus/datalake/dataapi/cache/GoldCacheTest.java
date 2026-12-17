@@ -3,6 +3,7 @@ package com.nexus.datalake.dataapi.cache;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -21,6 +22,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class GoldCacheTest {
@@ -65,7 +69,7 @@ class GoldCacheTest {
         GoldRepository gold = mock(GoldRepository.class);
         Catalogue catalogue = new Catalogue(JsonMapper.builder().build());
         GoldCache cache = new GoldCache(Duration.ofHours(1), 10);
-        SnapshotWatcher watcher = new SnapshotWatcher(gold, catalogue, cache);
+        SnapshotWatcher watcher = new SnapshotWatcher(gold, catalogue, cache, event -> { });
         GoldSnapshot first = new GoldSnapshot("customer_360", "1", Instant.EPOCH, LocalDate.EPOCH, 1L);
         when(gold.snapshots(anyCollection())).thenReturn(Map.of("customer_360", first));
 
@@ -86,5 +90,36 @@ class GoldCacheTest {
         cache.get(List.of("customer_360"), "q", () -> "kept");
         watcher.poll();
         assertThat(cache.size()).isEqualTo(1);
+    }
+
+    @Test
+    void theWatcherAnnouncesTrinoWhenItFirstAnswersAndWhenItComesBack() {
+        GoldRepository gold = mock(GoldRepository.class);
+        Catalogue catalogue = new Catalogue(JsonMapper.builder().build());
+        List<Object> events = new ArrayList<>();
+        SnapshotWatcher watcher = new SnapshotWatcher(gold, catalogue, new GoldCache(Duration.ofHours(1), 10), events::add);
+
+        when(gold.snapshots(anyCollection())).thenThrow(new QueryTimeoutException("starting"));
+        watcher.poll();
+        watcher.retryWhileUnreachable();
+        assertThat(events).isEmpty();
+        verify(gold, times(2)).snapshots(anyCollection());
+
+        reset(gold);
+        when(gold.snapshots(anyCollection())).thenReturn(Map.of());
+        watcher.retryWhileUnreachable();
+        assertThat(events).containsExactly(new TrinoAvailableEvent());
+
+        watcher.poll();
+        watcher.retryWhileUnreachable();
+        assertThat(events).hasSize(1);
+        verify(gold, times(2)).snapshots(anyCollection());
+
+        when(gold.snapshots(anyCollection())).thenThrow(new QueryTimeoutException("down"));
+        watcher.poll();
+        reset(gold);
+        when(gold.snapshots(anyCollection())).thenReturn(Map.of());
+        watcher.retryWhileUnreachable();
+        assertThat(events).hasSize(2);
     }
 }
