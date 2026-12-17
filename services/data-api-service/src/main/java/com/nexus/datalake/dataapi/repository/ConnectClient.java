@@ -15,11 +15,24 @@ import org.springframework.web.client.RestClientException;
 @Component
 public class ConnectClient {
 
-    /** A connector's state and its tasks' states; {@code reachable} is false if Connect did not answer. */
+    /**
+     * A connector's state and its tasks' states; {@code reachable} is false if Connect did not
+     * answer, or has not been asked yet ({@code state} {@value #NOT_CHECKED}).
+     */
     public record ConnectorState(boolean reachable, @Nullable String state, List<String> taskStates) {
+
+        public static final String NOT_CHECKED = "NOT_CHECKED";
 
         public static ConnectorState unreachable() {
             return new ConnectorState(false, null, List.of());
+        }
+
+        public static ConnectorState notChecked() {
+            return new ConnectorState(false, NOT_CHECKED, List.of());
+        }
+
+        public boolean checked() {
+            return !NOT_CHECKED.equals(this.state);
         }
     }
 

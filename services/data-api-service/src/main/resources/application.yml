@@ -37,6 +37,7 @@ nexus:
     freshness-limit: 48h                  # two daily publishes (§9.1)
     cache-ttl: 24h                        # the Gold refresh period; a new snapshot evicts sooner
     snapshot-poll-interval: 1m
+    connector-poll-interval: 30s          # Kafka Connect is read in the background, never in a request
     gate-threshold: 0.05                  # §8.5
     rules-directory: ${DQ_RULES_DIR:/opt/edl/data-quality/rules}
     stream-stale-after: 15m

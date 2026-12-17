@@ -7,7 +7,6 @@ import java.util.Comparator;
 import java.util.List;
 
 import com.nexus.datalake.dataapi.config.DataApiProperties;
-import com.nexus.datalake.dataapi.repository.ConnectClient;
 import com.nexus.datalake.dataapi.repository.ConnectClient.ConnectorState;
 import com.nexus.datalake.dataapi.repository.GoldRepository;
 import com.nexus.datalake.dataapi.view.PlatformView;
@@ -18,7 +17,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * The two streams' health (ADR-012), from what the service can see: the Debezium connector's
- * state in Kafka Connect, and the stream's last Bronze commit. Consumer lag needs Kafka offsets,
+ * state in Kafka Connect (as {@link ConnectorWatcher} last read it), and the stream's last Bronze
+ * commit. Consumer lag needs Kafka offsets,
  * which reach the service with Prometheus (M6 monitoring); until then it is null.
  */
 @Service
@@ -40,7 +40,7 @@ public class StreamService {
 
     private static final List<String> ORDER = List.of(HEALTHY, DEGRADED, DOWN);
 
-    private final ConnectClient connect;
+    private final ConnectorWatcher connect;
 
     private final GoldRepository gold;
 
@@ -48,7 +48,7 @@ public class StreamService {
 
     private final Clock clock;
 
-    public StreamService(ConnectClient connect, GoldRepository gold, DataApiProperties properties, Clock clock) {
+    public StreamService(ConnectorWatcher connect, GoldRepository gold, DataApiProperties properties, Clock clock) {
         this.connect = connect;
         this.gold = gold;
         this.staleAfter = properties.streamStaleAfter();
@@ -69,6 +69,10 @@ public class StreamService {
     }
 
     static PlatformView.Check connectorCheck(String name, ConnectorState state) {
+        if (!state.checked()) {
+            return new PlatformView.Check("connector", DEGRADED,
+                    "Kafka Connect has not been checked yet for " + name + ": the service has just started.");
+        }
         if (!state.reachable()) {
             return new PlatformView.Check("connector", DOWN, "Kafka Connect did not answer for " + name + ".");
         }

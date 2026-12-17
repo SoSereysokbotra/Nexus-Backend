@@ -59,6 +59,8 @@ class PlatformServicesTest {
 
     final ConnectClient connect = mock(ConnectClient.class);
 
+    final ConnectorWatcher watcher = new ConnectorWatcher(this.connect);
+
     final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
     final FreshnessPolicy policy = new FreshnessPolicy(Duration.ofHours(48));
@@ -82,7 +84,7 @@ class PlatformServicesTest {
         this.support = new GoldSupport(this.gold, this.meta, this.policy, this.clock);
         this.datasets = new DatasetService(this.catalogue, this.gold, this.meta, this.support,
                 new GoldCache(Duration.ofHours(24), 100), this.policy, this.clock);
-        this.streams = new StreamService(this.connect, this.gold, this.properties, this.clock);
+        this.streams = new StreamService(this.watcher, this.gold, this.properties, this.clock);
         this.platform = new PlatformService(this.meta, this.gold, this.datasets, this.streams,
                 new RuleCatalogue(this.properties), this.support, this.properties, this.clock);
         when(this.meta.lastPublishedAt()).thenReturn(Optional.of(NOW.minus(Duration.ofHours(8))));
@@ -144,6 +146,7 @@ class PlatformServicesTest {
     void aStreamIsAsHealthyAsItsWorstCheck() {
         when(this.connect.state("payments-cdc")).thenReturn(new ConnectorState(true, "RUNNING", List.of("RUNNING")));
         when(this.connect.state("policy-outbox")).thenReturn(ConnectorState.unreachable());
+        this.watcher.poll();
         when(this.gold.lastBronzeCommit("payments_cdc")).thenReturn(Optional.of(NOW.minus(Duration.ofMinutes(2))));
         when(this.gold.lastBronzeCommit("policy_events")).thenReturn(Optional.of(NOW.minus(Duration.ofHours(2))));
         List<PlatformView.Stream> list = this.streams.streams();
@@ -163,6 +166,30 @@ class PlatformServicesTest {
         assertThat(StreamService.connectorCheck("c", new ConnectorState(true, "PAUSED", List.of("PAUSED"))).status())
                 .isEqualTo(StreamService.DOWN);
         assertThat(StreamService.commitCheck("t", null, NOW, Duration.ofMinutes(15)).status())
+                .isEqualTo(StreamService.DEGRADED);
+    }
+
+    @Test
+    void aRequestReadsTheConnectorsLastPollAndNeverAsksConnect() {
+        when(this.gold.lastBronzeCommit(any())).thenReturn(Optional.of(NOW));
+        List<PlatformView.Stream> before = this.streams.streams();
+        assertThat(before).extracting(PlatformView.Stream::status).containsOnly(StreamService.DEGRADED);
+        assertThat(before.getFirst().checks().getFirst().detail()).contains("not been checked yet");
+        verify(this.connect, never()).state(any());
+
+        when(this.connect.state(any())).thenReturn(new ConnectorState(true, "RUNNING", List.of("RUNNING")));
+        this.watcher.poll();
+        assertThat(this.streams.streams()).extracting(PlatformView.Stream::status).containsOnly(StreamService.HEALTHY);
+        verify(this.connect).state("payments-cdc");
+        verify(this.connect).state("policy-outbox");
+    }
+
+    @Test
+    void anUnreachableConnectIsDownNotUnchecked() {
+        assertThat(ConnectorState.notChecked().checked()).isFalse();
+        assertThat(ConnectorState.unreachable().checked()).isTrue();
+        assertThat(StreamService.connectorCheck("c", ConnectorState.unreachable()).status()).isEqualTo(StreamService.DOWN);
+        assertThat(StreamService.connectorCheck("c", ConnectorState.notChecked()).status())
                 .isEqualTo(StreamService.DEGRADED);
     }
 
@@ -275,6 +302,7 @@ class PlatformServicesTest {
                 "monthly_revenue_v2", snapshot("monthly_revenue_v2", Duration.ofHours(8))));
         when(this.meta.exclusions()).thenReturn(Map.of());
         when(this.connect.state(any())).thenReturn(new ConnectorState(true, "RUNNING", List.of("RUNNING")));
+        this.watcher.poll();
         when(this.gold.lastBronzeCommit(any())).thenReturn(Optional.of(NOW));
         when(this.gold.quarantineByStatus()).thenReturn(Map.of("OPEN", 4L));
         PlatformView.Summary summary = this.platform.summary();
