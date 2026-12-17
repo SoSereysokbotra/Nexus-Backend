@@ -3,8 +3,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.20, for review |
-| **Date** | 2026-12-16 |
+| **Status** | Draft v0.21, for review |
+| **Date** | 2026-12-17 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
 | **Changes in v0.4** | **Decisions approved:** Q1: MinIO by default, SeaweedFS as fallback, S3 API only (ADR-002 **Accepted**). Q3: CDC Bronze tables are append-only Apache Iceberg (ADR-003 **Accepted**, amended). Q13: Java 21 LTS with Maven (ADR-023 **Accepted**). New §15.4 configuration plans covering storage, Spark/Iceberg and the Maven build. ADR files created in `docs/decisions/`. Q14 (bucket layout) raised by the storage decision. |
@@ -24,6 +24,7 @@
 | **Changes in v0.18** | **M3 as built.** The Spark cluster runs as a standalone master and one worker, the driver in the job's client container; plain Parquet writes use the S3A **magic committer**, because the directory committer kept its record on one machine's disk (§15.4.2). Gold lookups use every Silver row, deleted or not; only counted entities leave deleted records out (§7.4.1). Measured memory of the cluster and Trino, and the Docker VM of the reference laptop (§15.2). M3 acceptance checked: reconciliation, benchmark and optimization, each with its evidence (§18). |
 | **Changes in v0.19** | **M4 as built.** Kafka (KRaft) + Kafka Connect 3.1.3 with Debezium `payments-cdc` (`pgoutput`, 3 partitions) and `policy-outbox` (Outbox Event Router); `stream_payments_cdc` and `stream_policy_events` append to append-only Iceberg Bronze with the `edl.stream-query` / `edl.stream-id` / `edl.stream-epoch` check and merge into Silver; DLQ and quarantine; payments cut over from batch versions with `cutover_payments.py`; nightly compaction and whole-day retention in `maintenance.py`. Two fixes found by the streaming checks: DQ rule counts on an empty micro-batch are 0, and quarantine rows are materialized before the `MERGE` so Spark 4 can plan its source. Live M4 measurements on SeaweedFS: 1,000 payment updates p95 54.6 s to Silver; 25 policy changes → 25 events p95 35.5 s; rollback produced none; killed `policy-service` after commit still delivered; live Bronze compacted to 1 file per day. ADR-025 compares the two CDC styles with these observations. |
 | **Changes in v0.20** | **M5 as built.** Airflow 3.4.1 with the LocalExecutor runs nine DAGs; Spark jobs run one at a time across DAGs through a pool (§9.3). `policy_performance` ignores everything dated after `as_of_date` (§7.4.1). The Hive Metastore expires the table lock of a crashed job (§15.4.2). NiFi compared with Python for claims (§5.4). ADR-012, ADR-014 and ADR-026 **Accepted**. M5 acceptance checked, with evidence (§18). |
+| **Changes in v0.21** | **M6 starts.** The management dashboard is built first, on sample data, in its own repository, `Nexus-Data-Platform-Frontend` (§12.5). Its Data API contract becomes the original, as `contracts/data-api/data-api-v1.yaml` (§7.6). Q8 decided: alerts show in Alertmanager's UI first; a chat webhook is optional. Q5 and Q6 decided: no policy CDC and no SCD2 in M6. The NiFi comparison ADR of M6 was delivered in M5 (ADR-026). |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -1005,7 +1006,7 @@ The table above names the columns; this section says what each one means. These 
   - The cache is invalidated when a new Gold snapshot is published.
   - Target: `/360` p95 < 300 ms on a warm cache and < 2 s on a cold one (Trino), measured and reported.
 - **Failure:** if Trino is unavailable, the service returns cached data with a `Warning: stale` header where possible, or `503`. It never returns partial results.
-- **Contract:** an OpenAPI spec in `contracts/data-api/`.
+- **Contract:** `contracts/data-api/data-api-v1.yaml` (OpenAPI 3.1). The dashboard frontend wrote it first, on sample data; from M6 the copy here is the original, and the service must match it.
 
 ---
 
@@ -1243,7 +1244,7 @@ Structured JSON logs carrying `pipeline`, `batch_id`, `entity` and `run_id` on e
 6. Infrastructure
 7. Applications (Spring Boot services: traffic, latency, errors, JVM)
 
-### 12.5 Management dashboard (deferred; about 10% of effort)
+### 12.5 Management dashboard (about 10% of effort)
 An engineer-facing web UI that reads **only real data** from Prometheus, `platform_meta`, the Iceberg catalog and the Airflow REST API, with these pages:
 - Overview
 - Pipelines
@@ -1254,7 +1255,10 @@ An engineer-facing web UI that reads **only real data** from Prometheus, `platfo
 
 **Backend:** `data-api-service` (§7.6, `/v1/platform/*` and `/v1/datasets`). It is built in M6 regardless, so the dashboard needs no separate backend.
 
-**Frontend:** a thin React app, built after M6 only if time allows. Until then, Grafana covers the need.
+**Frontend:** a thin Next.js (React) app in its own repository, `Nexus-Data-Platform-Frontend`, built first on sample data and connected to `data-api-service` in M6. The owner's decisions of 2026-12-16 are in that repository's `docs/PLAN.md`:
+- No login. The site's server holds the `analyst` key, so personal data is always masked.
+- No Query page: the Data API has no SQL endpoint, and Trino covers that need.
+- Version 1 has eight pages: Overview, Pipelines, Quality, Datasets, Revenue, Claims, Overdue and Customer. Streaming and Policies come later, if there is time.
 
 ---
 
@@ -1609,7 +1613,7 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 
 | ADR | Decision | Status | Alternatives considered |
 |---|---|---|---|
-| 001 | Monorepo for all components | Proposed | Polyrepo (unnecessary overhead for one engineer) |
+| 001 | Monorepo for all components. Exception: the dashboard frontend has its own repository (owner's decision, 2026-12-16; §12.5) | Proposed | Polyrepo (unnecessary overhead for one engineer) |
 | [002](../decisions/ADR-002-object-storage.md) | **SeaweedFS** as the active S3-compatible object storage (amended 2026-12-11: MinIO's community image became unavailable, which met the recorded fallback trigger). All application code uses the S3 API only (`s3a://` in Spark, Hadoop and Iceberg; the S3 SDK in Python). No standby backend while SeaweedFS works; Garage is the recorded candidate if it ever fails. HDFS remains a separate M7 milestone. Configuration plan: §15.4.1. | **Accepted** (2026-12-11; amended 2026-12-11) | MinIO (image unavailable), Garage, Ceph RGW; HDFS from day one (heavy); local filesystem (not representative) |
 | [003](../decisions/ADR-003-table-formats.md) | Batch Bronze: plain Parquet partitioned by `ingest_date` + `batch_id`. **CDC Bronze: Apache Iceberg, append-only**, written by Spark Structured Streaming, which also upserts into Silver. Silver and Gold: Apache Iceberg. | **Accepted** (2026-12-11; amended in v0.4 for CDC Bronze) | Plain Parquet for CDC Bronze (small files, manual exactly-once bookkeeping); Iceberg for all Bronze (more complex M1); Delta Lake (weaker Trino/Hive story for this stack) |
 | 004 | Medallion architecture (Bronze, Silver, Gold) | Proposed | — |
@@ -1640,7 +1644,7 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 
 ## 17. Open questions for review
 
-**No open question blocks Milestone 1.** Decided so far: Q4 (v0.2); Q2 and Q9 (v0.3); Q1, Q3 and Q13 (v0.4); Q14 (v0.5); Q11 (v0.11); Q7 (v0.17). The remaining questions can be answered during the milestones that need them.
+**No open question blocks Milestone 1.** Decided so far: Q4 (v0.2); Q2 and Q9 (v0.3); Q1, Q3 and Q13 (v0.4); Q14 (v0.5); Q11 (v0.11); Q7 (v0.17); Q5, Q6 and Q8 (v0.21). The remaining questions can be answered during the milestones that need them.
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -1652,10 +1656,10 @@ Each record becomes its own file under `docs/decisions/` once accepted. Index: [
 | Q12 | Use `seed --from-dataset` at all, or calibration only? | Calibration only for M1; add `--from-dataset` later only if the demo benefits from "real-looking" history |
 | Q13 | ~~Java version and build tool?~~ **Decided (v0.4):** Java 21 LTS, Maven with `pom.xml` (ADR-023, §15.4.3). | — |
 | Q14 | ~~Bucket layout?~~ **Decided (v0.5):** one bucket per layer (`landing`, `bronze`, `silver`, `gold`, `platform`) with bucket-scoped permissions (ADR-024, §6.1). | — |
-| Q5 | **Should the Policy DB also use CDC** in M4, or payments only? | Payments only in M4; policies optionally in M6 as a stretch. |
-| Q6 | **History in Silver:** add SCD Type 2 for customers and policies (enables "as-of" analysis of policy status)? | Not in v1. Bronze keeps the history, so add SCD2 for policies in M6 if time allows. |
+| Q5 | ~~Should the Policy DB also use CDC?~~ **Decided (v0.21):** payments only. Policy CDC is not part of M6. | — |
+| Q6 | ~~History in Silver (SCD Type 2)?~~ **Decided (v0.21):** not in M6. Bronze keeps the history. | — |
 | Q7 | ~~Benchmark scale?~~ **Decided (v0.17):** 1M and 10M payments on the laptop in M3; 50M on a temporary cloud VM in M7. Document both. | — |
-| Q8 | **Alert channel:** Discord, Slack, Telegram or email? | Discord or Slack webhook (free and easy to show in a demo). |
+| Q8 | ~~Alert channel?~~ **Decided (v0.21):** Alertmanager's UI first. A Discord or Slack webhook can be added later; its URL stays in `.env`. | — |
 | Q9 | ~~Management dashboard stack?~~ **Decided (v0.3):** backend = `data-api-service` (Spring Boot, §7.6); frontend = thin React app after M6 if time allows; Grafana until then. | — |
 | Q10 | **CI platform:** GitHub Actions? Public repository? | GitHub Actions, public repo (portfolio). Check that no secrets are committed before making it public. |
 
@@ -1775,10 +1779,10 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 
 ### M6 — Enterprise Operations
 **Tasks**
-- Prometheus, Grafana, Alertmanager and exporters; metrics and alerts from Section 12 (including Spring Boot service metrics); structured logging; integration and E2E suites in CI; chaos tests F1–F13 (using the services' `chaos` profile); NiFi vs Python comparison ADR.
+- Prometheus, Grafana, Alertmanager and exporters; metrics and alerts from Section 12 (including Spring Boot service metrics); structured logging; integration and E2E suites in CI; chaos tests F1–F13 (using the services' `chaos` profile); NiFi vs Python comparison ADR. *The ADR was delivered in M5 (ADR-026).*
 - `data-api-service` (§7.6): Gold endpoints, dataset catalogue, platform endpoints for the dashboard, API-key roles with PII masking, caching, OpenAPI contract.
 - `customer-service` `/v2` with strict email validation; v1 deprecation exercised per §11.
-- Optional: thin React management dashboard on top of the Data API.
+- Optional: thin React management dashboard on top of the Data API. *Built first, in its own repository (§12.5); M6 connects it.*
 
 **Acceptance criteria**
 - [ ] Every alert in Section 12.2 is triggered at least once by a test or chaos scenario, with a screenshot or log as evidence.
