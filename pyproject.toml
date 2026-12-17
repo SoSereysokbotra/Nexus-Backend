@@ -60,6 +60,8 @@ files = ["generator", "ingestion", "orchestration", "processing", "scripts"]
 
 [tool.coverage.run]
 source = ["ingestion"]
+# The NiFi proof of concept needs a running NiFi and is not part of the pipeline (ADR-026).
+omit = ["ingestion/nifi/*"]
 branch = true
 
 [tool.coverage.report]
