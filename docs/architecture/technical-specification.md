@@ -1771,6 +1771,8 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 
 *The backfill's own reconciliation task skipped all 6 tests, because Trino was not running, and still reported success. The suite passed 6 of 6 when run afterwards with Trino up. The task now fails when Trino is down.*
 
+*CI: the full run, `integration` job included, passed on `main` at `9c44923` on 2026-12-17 ([run 21](https://github.com/SoSereysokbotra/Nexus-Backend/actions/runs/49988952434)). It was the first full run since M1. The first attempt (run 19) failed: the job never loaded payments, which the CDC stream has fed since M4, so the gate blocked Gold. Two more defects in the job and a coverage gate pulled under 80% by the NiFi proof of concept were fixed at the same time. **M5 is done.***
+
 ### M6 — Enterprise Operations
 **Tasks**
 - Prometheus, Grafana, Alertmanager and exporters; metrics and alerts from Section 12 (including Spring Boot service metrics); structured logging; integration and E2E suites in CI; chaos tests F1–F13 (using the services' `chaos` profile); NiFi vs Python comparison ADR.
