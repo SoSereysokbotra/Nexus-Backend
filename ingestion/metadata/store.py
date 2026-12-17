@@ -16,7 +16,7 @@ enforced in one place:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import psycopg
@@ -83,6 +83,27 @@ class DQResult:
     severity: str
     passed: int
     failed: int
+
+
+GOLD_STATUSES = ("PUBLISHED", "BLOCKED", "FAILED")
+
+
+@dataclass(frozen=True)
+class GoldPublish:
+    """One dataset's outcome in one run of the Gold job (§7.4, §8.5)."""
+
+    publish_id: str
+    job_id: str
+    dataset: str
+    as_of_date: date
+    status: str
+    started_at: datetime
+    snapshot_id: int | None = None
+    row_count: int | None = None
+    excluded: dict[str, int] | None = None
+    gate: list[dict[str, object]] | None = None
+    error: str | None = None
+    pipeline_run_id: str | None = None
 
 
 _BATCH_COLUMNS = "batch_id, status, attempt, row_count, files, finished_at, ingested_at, bytes"
@@ -417,5 +438,37 @@ class MetadataStore:
                     passed,
                     failed,
                     Jsonb(details) if details is not None else None,
+                ),
+            )
+
+    # ------------------------------------------------------------ Gold publications (§7.4, §8.5)
+
+    def record_gold_publish(self, publish: GoldPublish) -> None:
+        """Log one dataset's outcome; PUBLISHED needs the snapshot it committed."""
+        if publish.status not in GOLD_STATUSES:
+            raise ValueError(f"status must be one of {GOLD_STATUSES}, not {publish.status!r}")
+        if publish.status == "PUBLISHED" and publish.snapshot_id is None:
+            raise ValueError("a PUBLISHED dataset must name the Iceberg snapshot it committed")
+        with self._conn.transaction():
+            self._conn.execute(
+                """
+                INSERT INTO gold_publishes
+                    (publish_id, job_id, dataset, as_of_date, status, started_at, snapshot_id, row_count,
+                     excluded, gate, error, pipeline_run_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    publish.publish_id,
+                    publish.job_id,
+                    publish.dataset,
+                    publish.as_of_date,
+                    publish.status,
+                    publish.started_at,
+                    publish.snapshot_id,
+                    publish.row_count,
+                    Jsonb(publish.excluded) if publish.excluded is not None else None,
+                    Jsonb(publish.gate) if publish.gate is not None else None,
+                    publish.error,
+                    publish.pipeline_run_id,
                 ),
             )

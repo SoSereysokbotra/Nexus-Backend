@@ -13,7 +13,9 @@ sees a half-built table (§7.4):
 * a daily snapshot (``payment_delinquency``) replaces only its own ``as_of_date`` partition.
 
 Every commit records the as-of date in the Iceberg snapshot summary (``edl.as-of-date``), so
-the published table says which day it answers for.
+the published table says which day it answers for. Every outcome, published or not, is also
+logged in ``platform_meta.gold_publishes`` with the snapshot, the row count, the exclusions and
+the reason for a refusal, which the Data API reads (§7.6).
 
 `--max-error-rate` is the gate threshold of §8.5: 0.05 by default, a share of rows.
 
@@ -27,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import uuid
 from datetime import UTC, date, datetime
 from types import ModuleType
 
@@ -44,6 +47,7 @@ from processing.gold import (
     payment_delinquency,
     policy_performance,
 )
+from processing.gold.publications import BLOCKED_PREFIX, outcome
 
 # In the order `--dataset all` publishes them.
 DATASETS: dict[str, ModuleType] = {
@@ -110,11 +114,20 @@ def publish(
     return {
         "dataset": dataset.TABLE_NAME,
         "status": "PUBLISHED",
+        "snapshot_id": current_snapshot(spark, dataset.TABLE),
         "as_of_date": as_of.isoformat(),
         "rows": count,
         "excluded": excluded,
         "gate": [rate.json() for rate in rates],
     }
+
+
+def current_snapshot(spark: SparkSession, table: str) -> int:
+    """The id of the snapshot the publish just committed."""
+    row = spark.sql(f"SELECT snapshot_id FROM {table}.snapshots ORDER BY committed_at DESC LIMIT 1").first()
+    if row is None:
+        raise RuntimeError(f"{table} has no snapshot after the publish")
+    return int(row[0])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -140,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="recompute closed months too (monthly_revenue_v2 freezes prior published months by default)",
     )
+    parser.add_argument("--pipeline-run-id", help="the orchestrator's run id, logged with each outcome")
     args = parser.parse_args(argv)
     as_of = args.as_of or datetime.now(UTC).date()
     names = list(DATASETS) if args.dataset == "all" else [args.dataset]
@@ -148,8 +162,11 @@ def main(argv: list[str] | None = None) -> int:
     spark.sparkContext.setLogLevel("WARN")
 
     failed = False
+    job_id = uuid.uuid4().hex[:16]
     with MetadataStore() as metadata:
         for name in names:
+            started_at = datetime.now(UTC)
+            summary, error = None, None
             try:
                 summary = publish(
                     DATASETS[name],
@@ -161,15 +178,25 @@ def main(argv: list[str] | None = None) -> int:
                 )
             except gate.GateError as err:
                 failed = True
+                error = BLOCKED_PREFIX + str(err)
                 print(json.dumps({"dataset": name, "status": "BLOCKED", "error": str(err)}), flush=True)
             except Exception as err:  # noqa: BLE001 - the job reports every failure the same way
                 failed = True
-                print(
-                    json.dumps({"dataset": name, "status": "FAILED", "error": f"{type(err).__name__}: {err}"}),
-                    flush=True,
-                )
+                error = f"{type(err).__name__}: {err}"
+                print(json.dumps({"dataset": name, "status": "FAILED", "error": error}), flush=True)
             else:
                 print(json.dumps(summary, default=str), flush=True)
+            metadata.record_gold_publish(
+                outcome(
+                    name,
+                    job_id=job_id,
+                    as_of=as_of,
+                    started_at=started_at,
+                    summary=summary,
+                    error=error,
+                    pipeline_run_id=args.pipeline_run_id,
+                )
+            )
     spark.stop()
     return 1 if failed else 0
 

@@ -44,7 +44,15 @@ with make_dag(
     )
     build = BashOperator(
         task_id="build_and_publish_gold",
-        bash_command=spark_cmd("processing/gold/build.py", "--dataset", "all", "--as-of", f"'{RUN_DATE}'"),
+        bash_command=spark_cmd(
+            "processing/gold/build.py",
+            "--dataset",
+            "all",
+            "--as-of",
+            f"'{RUN_DATE}'",
+            "--pipeline-run-id",
+            "'{{ run_id }}'",
+        ),
         **PUBLISH_BUILD,
     )
     reconcile = BashOperator(

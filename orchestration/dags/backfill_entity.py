@@ -88,6 +88,8 @@ with make_dag(
             "--as-of",
             "{{ ti.xcom_pull(task_ids='validate_params')['as_of'] }}",
             "--full",
+            "--pipeline-run-id",
+            "'{{ run_id }}'",
         ),
         **PUBLISH_BUILD,
     )

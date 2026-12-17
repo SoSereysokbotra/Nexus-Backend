@@ -15,13 +15,13 @@ proves nothing about what was committed.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import psycopg
 import pytest
 
 from ingestion.metadata.schema import Connection
-from ingestion.metadata.store import HISTORY_START, BatchSpec, MetadataStore
+from ingestion.metadata.store import HISTORY_START, BatchSpec, GoldPublish, MetadataStore
 
 pytestmark = pytest.mark.integration
 
@@ -54,6 +54,7 @@ def source(connection: Connection):
             conn.execute(f"DELETE FROM {table} WHERE source_system = %s", (name,))
         for table in ("silver_batches", "silver_runs"):
             conn.execute(f"DELETE FROM {table} WHERE entity = %s", (f"{name}.things",))
+        conn.execute("DELETE FROM gold_publishes WHERE dataset = %s", (name,))
 
 
 @pytest.fixture
@@ -257,3 +258,34 @@ def test_a_full_rebuild_records_the_same_batches_again(store, reader, source):
     assert sorted(rows) == sorted((batch_id, "run-2") for batch_id in batch_ids)
     assert silver_run(reader, "run-1")[0] == "COMMITTED"  # the earlier run keeps its record
     assert store.pending_batches(source, "things") == []
+
+
+def gold(source: str, status: str, **fields) -> GoldPublish:
+    return GoldPublish(
+        publish_id=f"{source}-{status}"[:40],
+        job_id="job-1",
+        dataset=source,
+        as_of_date=date(2026, 12, 16),
+        status=status,
+        started_at=datetime(2026, 12, 17, 2, tzinfo=UTC),
+        **fields,
+    )
+
+
+def test_gold_outcomes_are_logged_with_their_snapshot_and_exclusions(store, reader, source):
+    store.record_gold_publish(gold(source, "PUBLISHED", snapshot_id=42, row_count=7, excluded={"orphan_claims": 3}))
+    store.record_gold_publish(gold(source, "BLOCKED", error="error rate over 5.00%"))
+
+    rows = reader.execute(
+        "SELECT status, snapshot_id, row_count, excluded, error FROM gold_publishes WHERE dataset = %s ORDER BY status",
+        (source,),
+    ).fetchall()
+    assert rows == [
+        ("BLOCKED", None, None, None, "error rate over 5.00%"),
+        ("PUBLISHED", 42, 7, {"orphan_claims": 3}, None),
+    ]
+
+
+def test_a_published_outcome_needs_its_snapshot(store, source):
+    with pytest.raises(ValueError, match="snapshot"):
+        store.record_gold_publish(gold(source, "PUBLISHED"))
