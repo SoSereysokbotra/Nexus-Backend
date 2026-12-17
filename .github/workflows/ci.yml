@@ -118,7 +118,8 @@ jobs:
         run: docker compose --profile apps stop customer-service policy-service payment-service claims-service
       - name: Start Spark, Hive Metastore and Trino
         run: |
-          docker compose --profile lake --profile sources --profile catalog --profile spark --profile query up -d --build --wait
+          # `spark` only serves `run --rm`; it exits at once, which `--wait` can report as a failure.
+          docker compose --profile lake --profile sources --profile catalog --profile spark --profile query up -d --build --wait --scale spark=0
           docker compose --profile spark,catalog,lake run --rm spark /opt/edl/scripts/init_iceberg.py
       - name: Build Silver and Gold
         run: |
