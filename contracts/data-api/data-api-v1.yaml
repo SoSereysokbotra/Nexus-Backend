@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Nexus data platform — Data API
-  version: 1.0.0
+  version: 1.1.0
   summary: Read-only answers about the platform's health and its Gold datasets.
   description: |
     The single place the frontend reads from (PLAN.md "How it fits together", standards UI-22).
@@ -512,7 +512,7 @@ components:
         type:
           type: string
           description: A stable problem type URI.
-          examples: ['about:blank', 'https://nexus/problems/bad-filter']
+          examples: ['about:blank', 'https://nexus/problems/bad-filter', 'https://nexus/problems/unavailable']
         title:
           type: string
         status:
@@ -598,7 +598,12 @@ components:
 
     ClaimType:
       type: string
-      enum: [COLLISION, THEFT, FIRE, WATER_DAMAGE, LIABILITY, MEDICAL, DEATH, TRAVEL_DELAY, OTHER]
+      pattern: '^[A-Z][A-Z_]{1,29}$'
+      description: |
+        Changed in 1.1.0 from a closed list. The Claims service's own code, which it does not
+        restrict to a list (`contracts/claims/claims-service-v1.yaml`, same pattern), so a page
+        must show an unknown code as it is rather than reject it.
+      examples: [COLLISION, GLASS, THEFT, HOSPITALIZATION, CRITICAL_ILLNESS, TRIP_CANCELLATION]
 
     AgingBucket:
       type: string
@@ -886,6 +891,11 @@ components:
           type: integer
           minimum: 1
           description: As §7.4 defines it; a breaking change is a new version, not an edit.
+        supersededBy:
+          type: [string, 'null']
+          description: |
+            Added in 1.1.0. For an old version kept for existing readers, the dataset to read
+            instead (`monthly_revenue_v2` for `monthly_revenue`); null for a current dataset.
         owner: { type: string }
         grain: { type: string }
         refresh: { type: string }
@@ -1047,6 +1057,13 @@ components:
         amount: { $ref: '#/components/schemas/Money' }
         daysOverdue: { type: integer, minimum: 1 }
         agingBucket: { $ref: '#/components/schemas/AgingBucket' }
+        policyType:
+          description: |
+            Added in 1.1.0. The paid policy's type. Null on snapshot days published before the
+            column existed (M6).
+          oneOf:
+            - $ref: '#/components/schemas/PolicyType'
+            - type: 'null'
 
     DelinquencyBucketTotal:
       type: object
@@ -1110,6 +1127,12 @@ components:
         emailMasked:
           type: [string, 'null']
           description: The first character, `***@` and the domain (`d***@yahoo.com`). Null when the customer has no email.
+        email:
+          type: [string, 'null']
+          description: |
+            Added in 1.1.0. The unmasked address, read from Silver (spec §7.6). Sent only to a
+            `support_agent` key, and every such read is audit-logged; for any other key the field
+            is absent. Null when the customer has no email.
         countryCode: { type: string }
         region: { type: [string, 'null'] }
         activePolicyCount: { type: integer, minimum: 0 }
