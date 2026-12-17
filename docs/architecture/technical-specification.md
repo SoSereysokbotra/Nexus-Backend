@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.21, for review |
+| **Status** | Draft v0.22, for review |
 | **Date** | 2026-12-17 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
@@ -25,6 +25,7 @@
 | **Changes in v0.19** | **M4 as built.** Kafka (KRaft) + Kafka Connect 3.1.3 with Debezium `payments-cdc` (`pgoutput`, 3 partitions) and `policy-outbox` (Outbox Event Router); `stream_payments_cdc` and `stream_policy_events` append to append-only Iceberg Bronze with the `edl.stream-query` / `edl.stream-id` / `edl.stream-epoch` check and merge into Silver; DLQ and quarantine; payments cut over from batch versions with `cutover_payments.py`; nightly compaction and whole-day retention in `maintenance.py`. Two fixes found by the streaming checks: DQ rule counts on an empty micro-batch are 0, and quarantine rows are materialized before the `MERGE` so Spark 4 can plan its source. Live M4 measurements on SeaweedFS: 1,000 payment updates p95 54.6 s to Silver; 25 policy changes → 25 events p95 35.5 s; rollback produced none; killed `policy-service` after commit still delivered; live Bronze compacted to 1 file per day. ADR-025 compares the two CDC styles with these observations. |
 | **Changes in v0.20** | **M5 as built.** Airflow 3.4.1 with the LocalExecutor runs nine DAGs; Spark jobs run one at a time across DAGs through a pool (§9.3). `policy_performance` ignores everything dated after `as_of_date` (§7.4.1). The Hive Metastore expires the table lock of a crashed job (§15.4.2). NiFi compared with Python for claims (§5.4). ADR-012, ADR-014 and ADR-026 **Accepted**. M5 acceptance checked, with evidence (§18). |
 | **Changes in v0.21** | **M6 starts.** The management dashboard is built first, on sample data, in its own repository, `Nexus-Data-Platform-Frontend` (§12.5). Its Data API contract becomes the original, as `contracts/data-api/data-api-v1.yaml` (§7.6). Q8 decided: alerts show in Alertmanager's UI first; a chat webhook is optional. Q5 and Q6 decided: no policy CDC and no SCD2 in M6. The NiFi comparison ADR of M6 was delivered in M5 (ADR-026). |
+| **Changes in v0.22** | **Data API as built (M6, step 1).** `data-api-service` serves the eleven endpoints of `contracts/data-api/data-api-v1.yaml` (now 1.1.0: optional `email`, `policyType` and `supersededBy`; `ClaimType` becomes an open code, as the Claims service defines it, because real claims use types the draft list did not have); §7.6 "As built" records how. Roles are `analyst` and `support_agent`; the draft's `platform` role is dropped, because the dashboard reads with the analyst key (§13). Every Gold publish, blocked or failed run is recorded in `platform_meta.gold_publishes` (§7.4). New Gold dataset `gold.claim_outcomes`, one row per claim, so the API can total claims correctly across `claims_analytics` rows; `gold.payment_delinquency` gains a last column, `policy_type` (§7.4). Trino gets file-based access control with two users for the API (§13). |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -900,12 +901,17 @@ Every Gold dataset has an owner, a grain, a refresh schedule, a definition in th
 | `gold.monthly_revenue_v2` | Month × `policy_type` | `revenue_month`, `policy_type`, `completed_payment_count`, `gross_revenue`, `refunds`, `net_revenue` | Daily (current month recomputed; closed months frozen after reconciliation) | none |
 | `gold.monthly_revenue` (v1, superseded) | Month × `policy_type` | As v2, but `gross_revenue` counts `COMPLETED` payments only, so a refunded payment is subtracted without having been added | As v2 | none |
 | `gold.claims_analytics` | Month × `policy_type` × `claim_type` | `claim_count`, `total_claimed`, `total_approved`, `approval_rate`, `avg_processing_days`, `p50_processing_days`, `p90_processing_days`, `open_claims` | Daily | `filed_month` |
+| `gold.claim_outcomes` (M6) | 1 row per claim whose policy is in Silver | `claim_id`, `filed_month`, `policy_type`, `claim_type`, `claim_amount`, `approved_amount`, `is_decided`, `is_approved`, `processing_days` (unrounded), `is_open` | Daily, with `claims_analytics` | `filed_month` |
 | `gold.policy_performance` | Month × `policy_type` | `active_policies`, `new_policies`, `lapsed_policies`, `premium_written`, `claims_paid`, `loss_ratio` (= claims_paid / premium_earned). From M4, `new_policies` and `lapsed_policies` are counted from `silver.policy_events`, which captures *when* each transition happened rather than comparing daily snapshots | Daily | none |
-| `gold.payment_delinquency` | 1 row per overdue payment, as of a date | `as_of_date`, `customer_id`, `policy_id`, `payment_id`, `amount`, `days_overdue`, `aging_bucket` | Daily snapshot | `as_of_date` |
+| `gold.payment_delinquency` | 1 row per overdue payment, as of a date | `as_of_date`, `customer_id`, `policy_id`, `payment_id`, `amount`, `days_overdue`, `aging_bucket`, `policy_type` (added in M6; null on earlier days) | Daily snapshot | `as_of_date` |
 
 Gold builds **join across source systems**: customers ↔ policies ↔ payments ↔ claims. This is where the integration value appears. Orphans (Section 8.3) are excluded from joined metrics and counted in a DQ metric, never silently dropped.
 
 **Publishing pattern:** Gold tables are written with `INSERT OVERWRITE` (or `MERGE`) in a single Iceberg commit, **after** the DQ gate passes. Readers therefore never see a half-built table. If the gate fails, the previous snapshot stays live.
+
+**Publish log (M6).** Each dataset of each run of `processing/gold/build.py` writes one row to `platform_meta.gold_publishes` (`003_gold_publishes.sql`): `PUBLISHED` with its snapshot id, row count and exclusions; `BLOCKED` by the gate, with the reason; or `FAILED`, with the error. The rows of one run share a `job_id`, plus the Airflow run id when orchestrated. The Data API reads its exclusions and "last Gold publish" from here.
+
+**Adding a column is not a new version.** A new column goes last, so existing readers are unaffected (`processing/common/tables.py` `add_columns_sql` adds it in place); changing what an existing column means is a new version.
 
 #### 7.4.1 Gold column definitions (v1, decided for M3)
 
@@ -972,6 +978,9 @@ The table above names the columns; this section says what each one means. These 
 |---|---|
 | `days_overdue` | `as_of_date − due_date`, in days |
 | `aging_bucket` | `1-30`, `31-60`, `61-90` or `90+` |
+| `policy_type` | The paid policy's type, looked up in every Silver policy, deleted or not (M6). Null on days published before the column existed |
+
+**`gold.claim_outcomes`** (M6) — one row per claim in `claims_analytics`, with the same definitions (§2.1 Q3, Q4). It exists so a total over several `claims_analytics` rows can be computed correctly: an approval rate or a percentile of several rows is not the sum or average of theirs. `processing_days` is kept unrounded so a percentile over any set of claims matches `claims_analytics` exactly.
 
 ### 7.5 Performance work (Milestone 3 learning objectives, turned into deliverables)
 - Explain plans saved for each Gold job in `docs/performance/`.
@@ -1007,6 +1016,29 @@ The table above names the columns; this section says what each one means. These 
   - Target: `/360` p95 < 300 ms on a warm cache and < 2 s on a cold one (Trino), measured and reported.
 - **Failure:** if Trino is unavailable, the service returns cached data with a `Warning: stale` header where possible, or `503`. It never returns partial results.
 - **Contract:** `contracts/data-api/data-api-v1.yaml` (OpenAPI 3.1). The dashboard frontend wrote it first, on sample data; from M6 the copy here is the original, and the service must match it.
+
+**As built (M6)** — `services/data-api-service`, package `com.nexus.datalake.dataapi`, in the `query` profile on port 8080.
+
+| Endpoint | Answer | Read from |
+|---|---|---|
+| `GET /v1/platform/summary` | Run counts for 24 h and the last failure, the last Gold publish, dataset and stream counts, quarantine by status | `platform_meta`, Trino, Kafka Connect |
+| `GET /v1/platform/runs`, `/runs/{runId}` | Bronze batches and Silver runs in one list, filtered, sorted, paged; one run with its rule results | `batch_runs`, `silver_runs`, `dq_results` |
+| `GET /v1/platform/quality` | Each entity's latest Silver run's rule results, quarantine counts, the DQ gate per entity | `dq_results`, `silver_runs`, `silver.quarantine_*` |
+| `GET /v1/platform/streams` | Per stream: connector state and the age of the last Bronze commit | Kafka Connect REST, `bronze.*$snapshots` |
+| `GET /v1/datasets`, `/datasets/{name}` | The Gold catalogue: meaning, owner, version, status, freshness, row count, exclusions, columns | `catalogue/gold.json`, Iceberg snapshots, `gold_publishes` |
+| `GET /v1/revenue/monthly`, `/claims/analytics`, `/delinquency`, `/customers/{id}/360` | Q1–Q5, with totals made by the API | Gold, plus `claim_outcomes` for claims totals |
+
+- **Freshness.** A Gold answer carries its table's current snapshot: id, commit time and the as-of date `build.py` writes into the snapshot summary. It is **stale** when served from the fallback (below) or when the snapshot is older than 48 hours (two daily publishes); a stale answer carries `Warning: stale`. Platform answers are read live, so they are never stale; they carry today's date and the last Gold publish time. A dataset is `FRESH`, `STALE` (older than 48 hours) or `NEVER_PUBLISHED` (no table yet).
+- **Cache.** Gold answers are cached for 24 hours, keyed by the question. Every minute a watcher reads each Gold table's current snapshot id, in one query, and evicts the answers built from a table whose snapshot changed. Platform answers are not cached.
+- **Failure.** Each Gold answer is also kept as a "last good" copy with no expiry. If Trino fails, that copy is served, marked stale; with no copy, the answer is `503` (`UPSTREAM_UNAVAILABLE`), never a partial answer. The service starts and stays ready without Trino.
+- **Errors** are RFC 9457 `problem+json` with a stable `type`, the service's `code` (`BAD_FILTER`, `NO_SNAPSHOT`, `RUN_NOT_FOUND`, `DATASET_NOT_FOUND`, `CUSTOMER_NOT_FOUND`, `NOT_PUBLISHED`, `UPSTREAM_UNAVAILABLE`) and, for a `400`, the `field` at fault. A run's `errorCode` is the exception name in the recorded error, in UPPER_SNAKE case (`ConnectionError: ...` → `CONNECTION_ERROR`); the full text stays in `error`.
+- **Delinquency** answers the latest snapshot day at or before `asOf` (`404 NO_SNAPSHOT` if none). Its totals are the whole day's, whatever the filters.
+- **Claims totals** are recomputed from `gold.claim_outcomes` with the same definitions: rate = approved ÷ decided (4 places), average and linear-interpolated p50/p90 of processing days (2 places), half-up rounding as Spark casts.
+- **Catalogue.** A column's meaning is written once, in `docs/data-dictionary/gold.md`. `scripts/build_dataset_catalogue.py` turns it into the service's `catalogue/gold.json`, and a unit test fails when the two differ.
+- **Streams.** A stream is as healthy as its worst check: the connector (`DOWN` if Kafka Connect does not answer or the connector failed) and the last Bronze commit (`DEGRADED` after 15 minutes without one: idle or stalled). Consumer lag stays null until Prometheus (M6 monitoring).
+- **PII.** Only `support_agent` gets the unmasked `email` in `/360`. It is read on every request, never cached, as the Trino user `data-api-pii`. Every `/360` read, masked or not, goes to the audit logger `com.nexus.datalake.dataapi.audit` with the role, the customer id and whether the email was shown.
+- **Tests.** Unit tests cover the domain rules, the services, the web layer (roles, `Warning`, problems) and every answer's field names against the contract; `DataApiIT` runs the SQL against a real `platform_meta` with Trino unreachable. Domain and service line coverage: 98%. `tests/integration/data_api/test_contract.py` validates the running service's answers, values and formats included, against the contract's schemas.
+- **Measured (2026-12-17, laptop, 9,931 customers):** `/360` p95 **682 ms cold** (each customer's first read, from Trino) and **11 ms warm**, against targets of 2 s and 300 ms. The service used 174 MiB of its 384 MiB limit. With Trino stopped, cached answers were still served, a new question was a `503` and the run history still answered. The API's claims totals for a type with one claim type in a month equalled Spark's `claims_analytics` row in all 31 such cases.
 
 ---
 
@@ -1269,7 +1301,7 @@ An engineer-facing web UI that reads **only real data** from Prometheus, `platfo
 | Secrets | `.env` (git-ignored) plus a committed `.env.example`; no secrets in code, DAGs or compose files. Azure phase: Key Vault and Managed Identity. |
 | Source DB access | Three roles per PostgreSQL source (§15.4.5): `<db>_owner` owns the schema and is used **only by Flyway**; the service connects as `<db>_app` (DML only, no DDL); the data platform uses `<db>_extract` (SELECT only, sessions read-only by default). MongoDB: `claims_app` (readWrite) and `claims_extract` (read), both limited to `claims_db`. The maintenance databases are superuser-only. The Debezium user has `REPLICATION` plus `SELECT` on `payments` (payment DB) and `outbox` (policy DB) only. The generator's legacy import path writes as `<db>_app` / `claims_app`; its read-only commands use the `_extract` roles (§4.6.8). |
 | Service APIs | Write endpoints require a `simulator` API key; the Claims extraction API requires a separate `extractor` key with read-only scope. Admin and chaos endpoints are enabled only under the `chaos` profile and require an `admin` key. |
-| Data API | Spring Security API keys → roles (`analyst`, `support_agent`, `platform`); PII access is role-gated and audit-logged (§7.6); Trino user restricted to Gold (plus a separate audited path for the unmasked email). |
+| Data API | Spring Security API keys → roles `analyst` and `support_agent`, sent as `X-API-Key` or `Authorization: ApiKey` (M6; the draft's `platform` role was dropped, since the dashboard reads with the analyst key). PII access is role-gated and audit-logged (§7.6). Trino uses file-based access control (`infrastructure/trino/rules.json`): the user `data-api` may read Gold, the quarantine counts (not the records) and the stream tables' snapshots; `data-api-pii` may read `silver.customers.customer_id` and `email` only. Trino has no login in this setup, so the rules guard against mistakes, not against someone who can reach the port. |
 | Object storage | One bucket per layer, with **bucket-scoped** permissions per component, following the access matrix in §6.1 (ADR-024). The matrix is defined once in `infrastructure/storage/access-matrix.yaml` and generated into the active backend's format (SeaweedFS `s3.json` identities). Conformance item 8 (§15.4.1) tests every cell. |
 | Public datasets | Licence and PII checked before first use and recorded in `docs/data-sources.md` with attribution. Raw downloads live in git-ignored `data/external/`. The Kaggle API token comes from the environment or `~/.kaggle/kaggle.json` and is never committed. |
 | PII | Data is synthetic only. Silver keeps PII columns (`email`, `phone`, `date_of_birth`, `address_line`). Gold exposes only masked or derived values, such as `email_masked` and `age_band`. Access to Silver PII is restricted to the Spark role in Trino. |
@@ -1337,7 +1369,7 @@ Not everything runs at once. Services are grouped into compose profiles.
 | `lake` | Object storage, `platform_meta` Postgres | ~0.5 GB (measured in M1 after the first full extraction, ≈ 13 MB of Bronze: SeaweedFS ≈ 292 MiB, `platform_meta` ≈ 41 MiB) |
 | `spark` | Spark master + 1 worker (2 cores, 2–3 GB) | ~3.0 GB (measured in M3: master ≈ 250 MiB and worker ≈ 265 MiB idle; at the 10M-payment benchmark the worker peaked at 2.3 GiB of its 2.5 GiB limit and the driver container at 0.7 GiB) |
 | `catalog` | Hive Metastore (+ its Postgres DB) | ~0.8 GB (measured in M2 after a Silver build: metastore ≈ 150–215 MiB of a 1 GiB limit, its Postgres ≈ 55–100 MiB of 256 MiB) |
-| `query` | Trino (single node), `data-api-service` | ~1.9–2.4 GB (measured in M3: Trino ≈ 960 MiB of its 1.5 GiB limit after queries) |
+| `query` | Trino (single node), `data-api-service` | ~1.9–2.4 GB (measured in M3: Trino ≈ 960 MiB of its 1.5 GiB limit after queries; `data-api-service` has the 384 MiB limit of §15.4.4) |
 | `streaming` | Kafka (KRaft, 1 broker), Kafka Connect + Debezium | ~2.0 GB (measured in M4: Kafka ≈ 298 MiB, Connect ≈ 268 MiB of 768 MiB limits; one streaming job ≈ 684 MiB of 1 GiB) |
 | `orchestration` | Airflow (LocalExecutor) + metadata DB | ~2.0 GB |
 | `monitoring` | Prometheus, Grafana, Alertmanager, exporters | ~0.7 GB |
