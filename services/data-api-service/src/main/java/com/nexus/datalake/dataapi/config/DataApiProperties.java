@@ -41,8 +41,14 @@ public record DataApiProperties(
             @DefaultValue("4") int poolSize) {
     }
 
+    /**
+     * @param connectionTimeout how long a request waits for a free connection from the pool
+     * @param requestTimeout    the driver's limit on one HTTP call to Trino, retries included
+     *                          (its {@code timeout}, 30 s by default): with Trino stopped, the
+     *                          first query waited that long for its 503
+     */
     public record Trino(String url, @DefaultValue("data-api") String user,
             @DefaultValue("data-api-pii") String piiUser, @DefaultValue("4") int poolSize,
-            @DefaultValue("5s") Duration connectionTimeout) {
+            @DefaultValue("3s") Duration connectionTimeout, @DefaultValue("4s") Duration requestTimeout) {
     }
 }

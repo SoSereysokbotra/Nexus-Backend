@@ -74,6 +74,9 @@ public class DataSourceConfig {
         dataSource.setJdbcUrl(trino.url());
         // Trino has no login in this setup: the user name selects the access rules.
         dataSource.setUsername(user);
+        // The driver's HTTP timeout: Trino's protocol answers each call within a second, a long
+        // query included, so only a Trino that is gone reaches it.
+        dataSource.addDataSourceProperty("timeout", trino.requestTimeout().toMillis() + "ms");
         return dataSource;
     }
 
