@@ -1299,13 +1299,13 @@ An engineer-facing web UI that reads **only real data** from Prometheus, `platfo
 
 Both jobs run on every push. Python integration tests and the object-store conformance suite (§15.4.1, against SeaweedFS) run on pull requests.
 
-**As built (M1), `.github/workflows/ci.yml`:**
+**As built (M1), `.github/workflows/ci.yml`:** a run started by hand (**Run workflow**, `workflow_dispatch`) does the same as a pull request.
 
 | Job | When | Steps |
 |---|---|---|
-| `python` | every push and pull request | `uv sync --locked`; `ruff check`; `ruff format --check`; `mypy`; `scripts/check_storage_portability.py` (§15.4.1); `pytest` (unit and contract tests) with a coverage report |
-| `java` | every push: `./mvnw -B -ntp test`. Pull requests: `verify` | On pull requests also `scripts/check_openapi_contracts.py` and `docker compose --profile apps build`; test reports are kept as an artifact on failure |
-| `integration` | pull requests | The README quick start on a clean runner (identities, `lake` + `apps` up, buckets, `platform_meta` migration, `seed --size small`, 30 s of `simulate`, `extract --all`), then **every** test (`-m "integration or not integration"`) with `--cov-fail-under=80` on `ingestion/`; container logs on failure; `down -v` always |
+| `python` | every push, pull request and manual run | `uv sync --locked`; `ruff check`; `ruff format --check`; `mypy`; `scripts/check_storage_portability.py` (§15.4.1); `pytest` (unit and contract tests) with a coverage report |
+| `java` | every push: `./mvnw -B -ntp test`. Pull requests and manual runs: `verify` | With `verify` also `scripts/check_openapi_contracts.py` and `docker compose --profile apps build`; test reports are kept as an artifact on failure |
+| `integration` | pull requests and manual runs | The README quick start on a clean runner (identities, `lake` + `apps` up, buckets, `platform_meta` migration, `seed --size small`, 30 s of `simulate`, `extract --all`), then **every** test (`-m "integration or not integration"`) with `--cov-fail-under=80` on `ingestion/`; container logs on failure; `down -v` always |
 
 - **Where the coverage gate runs.** The ≥ 80% target for `ingestion/` is enforced in the `integration` job, where unit and integration tests run together. The source readers, the object store and the metadata store are I/O code that only real databases exercise: unit tests alone reach about 70% and the combined run about 85% (M1).
 - **Settings** live in `pyproject.toml`: ruff with line length 120 and rules `E, F, W, I, B, BLE, UP, SIM, RUF`. mypy is lenient: `check_untyped_defs` is on, while `strict_optional` is off, because `fetchone()[0]` on a query that always returns a row is common here.

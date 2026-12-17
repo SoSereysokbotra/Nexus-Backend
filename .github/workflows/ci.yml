@@ -1,12 +1,14 @@
-# CI (spec §14). Python and Java run in parallel on every push. Pull requests also get the
-# full Java verify (Testcontainers, JaCoCo, OpenAPI diff, image build) and the integration
-# job, which brings the stack up exactly as the README quick start does.
+# CI (spec §14). Python and Java run in parallel on every push. Pull requests and manual
+# runs ("Run workflow" on the Actions page) also get the full Java verify (Testcontainers,
+# JaCoCo, OpenAPI diff, image build) and the integration job, which brings the stack up
+# exactly as the README quick start does.
 
 name: CI
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -53,19 +55,19 @@ jobs:
           java-version: "21"
           cache: maven
       - name: Unit tests
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push'
         run: ./mvnw -B -ntp test
       - name: Verify (Testcontainers integration tests, JaCoCo check, OpenAPI export)
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
         run: ./mvnw -B -ntp verify
       - uses: astral-sh/setup-uv@v6
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
       - name: Services' API matches contracts/
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
         working-directory: .
         run: uv run python scripts/check_openapi_contracts.py
       - name: Build the service images
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
         working-directory: .
         run: |
           cp .env.example .env
@@ -82,7 +84,7 @@ jobs:
 
   integration:
     name: Integration (full stack, as in the README quick start)
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

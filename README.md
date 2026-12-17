@@ -124,8 +124,8 @@ To stop everything, run `docker compose --profile lake --profile apps down`. Add
 | Python integration tests: object-store conformance, roles, generator, extractors | `uv run pytest -m integration` | the quick start, steps 1–6 |
 | M4 streaming checks (duplicates, order, replay, DLQ, quarantine, compaction, cutover, batch equivalence) | `uv run pytest -m integration tests/integration/streaming` | the lake, sources, apps, catalog and streaming profiles; Spark container |
 
-CI (`.github/workflows/ci.yml`) runs the first three rows on every push. On pull requests
-it runs everything: `verify`, the API diff, the image builds, and the integration tests
+CI (`.github/workflows/ci.yml`) runs the first three rows on every push. On pull requests,
+and when started by hand (Actions → CI → **Run workflow**), it runs everything: `verify`, the API diff, the image builds, and the integration tests
 against the full stack, as in the quick start.
 
 ## Repository layout
