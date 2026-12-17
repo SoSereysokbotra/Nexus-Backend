@@ -88,6 +88,23 @@ def create_columns_sql(
     )
 
 
+def add_columns_sql(table: str, columns: Sequence[tuple[str, str]], existing: Sequence[str]) -> str | None:
+    """``ALTER TABLE ... ADD COLUMNS`` for the columns a table does not have yet, or None.
+
+    An added column is the only change a published dataset may take in place (§7.4). It must be
+    the last one: Iceberg appends it, and the writer matches the table's column order.
+    """
+    have = set(existing)
+    missing = [(name, kind) for name, kind in columns if name not in have]
+    if not missing:
+        return None
+    order = [name for name, _ in columns]
+    if order[: len(order) - len(missing)] != [name for name in order if name in have]:
+        raise ValueError(f"{table}: new columns {[n for n, _ in missing]} must come after the existing ones")
+    fields = ", ".join(f"{name} {kind}" for name, kind in missing)
+    return f"ALTER TABLE {table} ADD COLUMNS ({fields})"
+
+
 def silver_columns(contract: Contract, extra_columns: Sequence[tuple[str, str]] = ()) -> tuple[tuple[str, str], ...]:
     """(name, Spark type) of a Silver table: contract columns, derived ones, then the §7.1 columns."""
     contract_columns = tuple((column.name, spark_type(column)) for column in contract.columns)

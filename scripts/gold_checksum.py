@@ -27,6 +27,7 @@ GOLD_TABLES = (
     "monthly_revenue_v2",
     "customer_360",
     "claims_analytics",
+    "claim_outcomes",
     "policy_performance",
     "payment_delinquency",
 )

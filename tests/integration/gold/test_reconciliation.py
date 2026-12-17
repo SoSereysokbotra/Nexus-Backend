@@ -415,6 +415,36 @@ def test_claims_analytics_matches_the_claims_source(lake, src):
     assert_same("claims_analytics", expected, actual)
 
 
+def test_claim_outcomes_match_the_claims_source(lake, src):
+    """The per-claim detail the Data API totals from (§7.6): one row per claim with a known policy."""
+    types = src.policy_types
+    expected = {}
+    for claim in src.claims:
+        if claim["policy_id"] not in types:
+            continue  # an orphan (§8.3), as in claims_analytics
+        status = code(claim["status"])
+        closed_at = first_at(claim, CLOSED)
+        elapsed = None if closed_at is None else (closed_at.timestamp() - utc(claim["filed_at"]).timestamp()) / 86400
+        expected[(text(claim["claim_id"]),)] = (
+            month(claim["filed_at"]),
+            types[claim["policy_id"]],
+            code(claim["claim_type"]),
+            money(decimal_or_none(claim["claim_amount"])),
+            money(decimal_or_none(claim.get("approved_amount")) or Decimal(0)),
+            status in CLOSED,
+            status in APPROVALS,
+            None if elapsed is None else round(elapsed, 6),
+            closed_at is None,
+        )
+    rows = gold(
+        lake,
+        "SELECT claim_id, filed_month, policy_type, claim_type, claim_amount, approved_amount, is_decided,"
+        " is_approved, round(processing_days, 6), is_open FROM gold.claim_outcomes",
+        1,
+    )
+    assert_same("claim_outcomes", expected, rows)
+
+
 def test_policy_performance_matches_the_policy_and_claims_sources(lake, src):
     """Coverage, new and lapsed policies, written and earned premium, claims paid, loss ratio.
 
@@ -498,10 +528,11 @@ def test_payment_delinquency_matches_the_payments_source(lake, src):
                 money(payment["amount"]),
                 late,
                 bucket(late),
+                src.policy_types.get(payment["policy_id"]),  # null for a policy Silver lacks, never dropped
             )
     actual = gold(
         lake,
-        "SELECT payment_id, customer_id, policy_id, amount, days_overdue, aging_bucket"
+        "SELECT payment_id, customer_id, policy_id, amount, days_overdue, aging_bucket, policy_type"
         f" FROM gold.payment_delinquency WHERE as_of_date = DATE '{as_of.isoformat()}'",
         1,
     )

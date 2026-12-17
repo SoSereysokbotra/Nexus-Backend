@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ingestion import contracts
 from processing.common import tables
 
@@ -107,3 +109,14 @@ def test_full_rebuild_merge_allows_same_version_update():
         allow_same_version=True,
     )
     assert "WHEN MATCHED AND s._source_version >= t._source_version THEN UPDATE SET" in sql
+
+
+def test_missing_columns_are_added_at_the_end():
+    columns = (("a", "int"), ("b", "string"), ("c", "date"))
+    assert tables.add_columns_sql("lake.gold.t", columns, ["a", "b", "c"]) is None
+    assert tables.add_columns_sql("lake.gold.t", columns, ["a", "b"]) == "ALTER TABLE lake.gold.t ADD COLUMNS (c date)"
+
+
+def test_a_new_column_in_the_middle_is_refused():
+    with pytest.raises(ValueError, match="must come after"):
+        tables.add_columns_sql("lake.gold.t", (("a", "int"), ("b", "string"), ("c", "date")), ["a", "c"])

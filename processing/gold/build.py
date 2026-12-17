@@ -39,6 +39,7 @@ from pyspark.sql import functions as F
 from ingestion.metadata.store import MetadataStore
 from processing.common import paths, tables
 from processing.gold import (
+    claim_outcomes,
     claims_analytics,
     customer_360,
     gate,
@@ -55,6 +56,7 @@ DATASETS: dict[str, ModuleType] = {
     "monthly_revenue_v2": monthly_revenue_v2,
     "customer_360": customer_360,
     "claims_analytics": claims_analytics,
+    "claim_outcomes": claim_outcomes,
     "policy_performance": policy_performance,
     "payment_delinquency": payment_delinquency,
 }
@@ -100,6 +102,9 @@ def publish(
                 partition=dataset.PARTITION,
             )
         )
+        added = tables.add_columns_sql(dataset.TABLE, dataset.COLUMNS, spark.table(dataset.TABLE).columns)
+        if added:
+            spark.sql(added)
         writer = rows.writeTo(dataset.TABLE).option(AS_OF_PROPERTY, as_of.isoformat())
         if dataset.SNAPSHOT:
             if count:

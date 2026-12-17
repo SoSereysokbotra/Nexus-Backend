@@ -26,6 +26,7 @@ Every dataset is published the same way, by `processing/gold/build.py --dataset 
 | [`customer_360`](#goldcustomer_360) | Who is the customer, and where do they stand? (Q1) | one row per customer |
 | [`monthly_revenue_v2`](#goldmonthly_revenue_v2) | Money received per month and insurance type (Q2) | month × policy type |
 | [`claims_analytics`](#goldclaims_analytics) | Claims volume, approvals and processing time (Q3, Q4) | filing month × policy type × claim type |
+| [`claim_outcomes`](#goldclaim_outcomes) | The claims behind `claims_analytics`, for totals across its rows | one row per claim |
 | [`policy_performance`](#goldpolicy_performance) | Coverage, premium and loss ratio per month | month × policy type |
 | [`payment_delinquency`](#goldpayment_delinquency) | Which payments are overdue today, and how long? (Q5) | one row per overdue payment, per day |
 
@@ -144,6 +145,35 @@ customer is not in the dataset are excluded and counted (`orphan_payments`, `orp
 `closed_at` is the first `APPROVED`, `REJECTED` or `PAID` event in the claim's status history
 (Silver). Claims on a policy Silver does not have are excluded and counted (`orphan_claims`).
 
+## `gold.claim_outcomes`
+
+**The claims behind `claims_analytics`, one row each**, so a total over several of its rows can
+be computed exactly: a percentile or a rate cannot be added up from per-group figures. The Data
+API's claims totals come from here (§7.6).
+
+| | |
+|---|---|
+| Table | `lake.gold.claim_outcomes`, under `s3a://gold/claim_outcomes/` |
+| Grain and key | One row per claim (`claim_id`) whose policy is in Silver |
+| Partitioning | `filed_month` |
+| Inputs | `silver.claims`, `silver.policies` (for the policy type) |
+| Built by | `processing/gold/claim_outcomes.py` |
+
+| Column | Type | Meaning |
+|---|---|---|
+| `claim_id` | string | The claim. No customer and no free text: this table holds no personal data. |
+| `filed_month` | date | As in `claims_analytics`. |
+| `policy_type` | string | As in `claims_analytics`. |
+| `claim_type` | string | As in `claims_analytics`. |
+| `claim_amount` | decimal(18,2) | The amount claimed. |
+| `approved_amount` | decimal(18,2) | The amount approved; 0 when none. |
+| `is_decided` | boolean | `APPROVED`, `PAID` or `REJECTED` now. |
+| `is_approved` | boolean | `APPROVED` or `PAID` now. |
+| `processing_days` | double | `closed_at − filed_at` in days, **unrounded**, so a percentile over any set of claims equals `claims_analytics`'s for the same set. Null while open. |
+| `is_open` | boolean | No `closed_at` yet. |
+
+Orphan claims are excluded and counted (`orphan_claims`), as in `claims_analytics`.
+
 ## `gold.policy_performance`
 
 **How does each type of insurance do, month by month?**
@@ -183,7 +213,7 @@ Paid claims on a policy Silver does not have are excluded and counted (`orphan_p
 | Table | `lake.gold.payment_delinquency`, under `s3a://gold/payment_delinquency/` |
 | Grain and key | One row per overdue payment per `as_of_date`; (`as_of_date`, `payment_id`) |
 | Partitioning | `as_of_date`: a daily snapshot. A run replaces only its own day, so history accumulates. |
-| Inputs | `silver.payments` |
+| Inputs | `silver.payments`, `silver.policies` (for the policy type) |
 | Built by | `processing/gold/payment_delinquency.py` |
 
 | Column | Type | Meaning |
@@ -193,6 +223,7 @@ Paid claims on a policy Silver does not have are excluded and counted (`orphan_p
 | `amount` | decimal(18,2) | The amount due. |
 | `days_overdue` | int | `as_of_date − due_date`, in days (1 or more). |
 | `aging_bucket` | string | `1-30`, `31-60`, `61-90` or `90+` days. |
+| `policy_type` | string | The type of the payment's policy, looked up in every Silver policy. Null when Silver has no such policy (the payment is still listed), and on days published before M6, when the column was added. |
 
 A payment is overdue when its status is `PENDING` or `FAILED` and its `due_date` is before the
 as-of date. A day with nothing overdue gets an empty partition, not the previous day's rows.
