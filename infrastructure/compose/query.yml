@@ -3,7 +3,12 @@
 #     docker compose exec trino trino --execute "SELECT * FROM lake.gold.monthly_revenue_v2 LIMIT 5"
 #
 # Trino reads the Iceberg catalog `lake` (infrastructure/trino/catalog/lake.properties) with
-# its own read-only key pair. data-api-service joins this profile in M6.
+# its own read-only key pair.
+#
+# data-api-service (§7.6, ADR-022) is in this profile too: the read-only REST API over Gold
+# and platform_meta that the dashboard reads. It needs the `lake` profile for platform_meta;
+# without `streaming` it reports the streams as DOWN.
+#     docker compose --profile query,catalog,lake up -d --build --wait
 
 services:
   trino:
@@ -36,4 +41,40 @@ services:
     # The image sizes the heap at 80% of the container's memory; queries over this lake's
     # tables need far less than the default 1 GB per node (§15.2).
     mem_limit: 1536m
+    restart: unless-stopped
+
+  data-api-service:
+    # Same image template as the source services (§15.4.4), built from services/.
+    build:
+      context: ../../services
+      dockerfile: ../infrastructure/docker/java-service/Dockerfile
+      args: { SERVICE: data-api-service }
+    image: edl/data-api-service:dev
+    profiles: ["query"]
+    environment:
+      SERVER_PORT: "8080"
+      # analyst: masked personal data; support_agent: also the unmasked email in /360 (§7.6, §13).
+      ANALYST_API_KEY: ${ANALYST_API_KEY:?set it in .env (copy .env.example)}
+      SUPPORT_AGENT_API_KEY: ${SUPPORT_AGENT_API_KEY:?set it in .env}
+      # platform_meta as platform_extract: SELECT only.
+      PLATFORM_DB_EXTRACT_PASSWORD: ${PLATFORM_DB_EXTRACT_PASSWORD:?set it in .env}
+      KAFKA_CONNECT_URL: http://kafka-connect:8083
+      DQ_RULES_DIR: /opt/edl/data-quality/rules
+    volumes:
+      # Each DQ rule's check type, shown next to its results.
+      - ../../data-quality/rules:/opt/edl/data-quality/rules:ro
+    ports:
+      - "127.0.0.1:${DATA_API_HOST_PORT:-8080}:8080"
+    depends_on:
+      # Started after Trino, not gated on it: without Trino it serves stale answers or 503 (§7.6).
+      trino: { condition: service_started }
+      platform-meta-db: { condition: service_healthy, required: false }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
+    # §15.4.4: 384 MB per service. JAVA_TOOL_OPTIONS in the image sizes the heap from it.
+    mem_limit: 384m
     restart: unless-stopped

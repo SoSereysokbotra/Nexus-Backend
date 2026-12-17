@@ -41,3 +41,6 @@ Update this file **in the same commit** as any version change, and record why.
 | springdoc-openapi | 3.1.1 | `services/pom.xml` | 3.x line for Spring Boot 4; 3.1.1 is built against Spring Boot 4.1.0. (3.2.x targets Boot 4.2.) |
 | Testcontainers | 2.0.5 | `services/pom.xml` | BOM imported into `dependencyManagement` at the version Spring Boot 4.1.3 manages (`testcontainers.version` is inherited, not overridden). 2.x renamed the modules, e.g. `testcontainers-postgresql`. |
 | JaCoCo | 0.8.16 | `services/pom.xml` | Coverage report plus the ≥ 70% line check on domain/service packages (§14). |
+| Trino JDBC driver | 484 | `services/data-api-service/pom.xml` | Matches the Trino server (`trinodb/trino:484`); keep the two in step. Added in M6 for `data-api-service`. |
+| Caffeine | 3.2.4 | managed by Spring Boot 4.1.3 | The Data API's answer cache (§7.6). |
+| SnakeYAML | 2.6 | managed by Spring Boot 4.1.3 | The Data API reads each DQ rule's check type from `data-quality/rules`. |
