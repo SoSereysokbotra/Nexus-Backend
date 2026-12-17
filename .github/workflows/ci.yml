@@ -132,7 +132,8 @@ jobs:
           uv run pytest -m integration tests/integration/processing tests/integration/gold --cov --cov-append
       - name: Stop Spark, Catalog and Trino and restart Java apps
         run: |
-          docker compose --profile query --profile spark --profile catalog stop
+          # By name: stopping the profiles also stops the lake services they depend on.
+          docker compose stop trino spark-runner spark-worker spark-master hive-metastore metastore-db
           docker compose --profile apps up -d --wait
       - name: Simulate live traffic and re-extract incrementally
         run: |
