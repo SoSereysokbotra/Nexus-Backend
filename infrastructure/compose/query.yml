@@ -18,6 +18,11 @@ services:
       S3_SECRET_KEY_TRINO: ${S3_SECRET_KEY_TRINO:?set it in .env}
     volumes:
       - ../trino/catalog:/etc/trino/catalog:ro
+      # Who may read what (§7.6, §13): the Data API's users see Gold, and personal data only
+      # through `data-api-pii`. Trino has no login here, so these rules guard against mistakes,
+      # not against someone who can reach the port (127.0.0.1 and the compose network only).
+      - ../trino/access-control.properties:/etc/trino/access-control.properties:ro
+      - ../trino/rules.json:/etc/trino/rules.json:ro
     ports:
       - "127.0.0.1:${TRINO_HOST_PORT:-8085}:8080"
     depends_on:

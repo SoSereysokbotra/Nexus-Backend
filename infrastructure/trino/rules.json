@@ -1,0 +1,157 @@
+{
+  "catalogs": [
+    {
+      "user": "data-api|data-api-pii",
+      "catalog": "lake",
+      "allow": "read-only"
+    },
+    {
+      "user": "data-api|data-api-pii",
+      "allow": "none"
+    },
+    {
+      "allow": "all"
+    }
+  ],
+  "schemas": [
+    {
+      "user": "data-api",
+      "schema": "gold|silver|bronze|information_schema",
+      "owner": false
+    },
+    {
+      "user": "data-api-pii",
+      "schema": "silver|information_schema",
+      "owner": false
+    },
+    {
+      "user": "data-api|data-api-pii",
+      "owner": false
+    },
+    {
+      "owner": true
+    }
+  ],
+  "tables": [
+    {
+      "user": "data-api",
+      "schema": "gold",
+      "privileges": [
+        "SELECT"
+      ]
+    },
+    {
+      "user": "data-api",
+      "schema": "silver",
+      "table": "quarantine_.*",
+      "privileges": [
+        "SELECT"
+      ],
+      "columns": [
+        {
+          "name": "record",
+          "allow": false
+        },
+        {
+          "name": "failure_reasons",
+          "allow": false
+        }
+      ]
+    },
+    {
+      "user": "data-api",
+      "schema": "bronze",
+      "table": "payments_cdc\\$snapshots|policy_events\\$snapshots",
+      "privileges": [
+        "SELECT"
+      ]
+    },
+    {
+      "user": "data-api-pii",
+      "schema": "silver",
+      "table": "customers",
+      "privileges": [
+        "SELECT"
+      ],
+      "columns": [
+        {
+          "name": "first_name",
+          "allow": false
+        },
+        {
+          "name": "last_name",
+          "allow": false
+        },
+        {
+          "name": "phone",
+          "allow": false
+        },
+        {
+          "name": "date_of_birth",
+          "allow": false
+        },
+        {
+          "name": "address_line",
+          "allow": false
+        },
+        {
+          "name": "city",
+          "allow": false
+        },
+        {
+          "name": "country_code",
+          "allow": false
+        },
+        {
+          "name": "registration_date",
+          "allow": false
+        },
+        {
+          "name": "created_at",
+          "allow": false
+        },
+        {
+          "name": "updated_at",
+          "allow": false
+        },
+        {
+          "name": "deleted_at",
+          "allow": false
+        },
+        {
+          "name": "_source_version",
+          "allow": false
+        },
+        {
+          "name": "_first_seen_at",
+          "allow": false
+        },
+        {
+          "name": "_last_updated_at",
+          "allow": false
+        },
+        {
+          "name": "_last_batch_id",
+          "allow": false
+        },
+        {
+          "name": "_is_deleted",
+          "allow": false
+        }
+      ]
+    },
+    {
+      "user": "data-api|data-api-pii",
+      "privileges": []
+    },
+    {
+      "privileges": [
+        "SELECT",
+        "INSERT",
+        "DELETE",
+        "UPDATE",
+        "OWNERSHIP"
+      ]
+    }
+  ]
+}
