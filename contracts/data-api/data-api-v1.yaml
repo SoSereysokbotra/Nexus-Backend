@@ -1,0 +1,1125 @@
+openapi: 3.1.0
+info:
+  title: Nexus data platform — Data API
+  version: 1.0.0
+  summary: Read-only answers about the platform's health and its Gold datasets.
+  description: |
+    The single place the frontend reads from (PLAN.md "How it fits together", standards UI-22).
+
+    This file is written by the frontend first, and copied to `contracts/data-api/` in
+    `enterprise-data-lake` when `data-api-service` (spec §7.6, milestone M6) starts. From then on
+    that copy is the original and this one is a copy.
+
+    It settles the gaps listed under "Missing from the API" in PLAN.md:
+
+    | # | Settled by |
+    |---|---|
+    | A1 | The four `/v1/platform` endpoints: `summary`, `runs`, `runs/{runId}`, `quality`, `streams` |
+    | A2 | `Freshness`, required in every answer that carries platform or Gold data |
+    | A3 | `RevenueTotals`, `ClaimsTotals`, `DelinquencyTotals` and `DelinquencyBuckets` |
+    | A4 | `Exclusions` in every answer the pages show money or counts for |
+    | A5 | `page` + `pageSize` in, `PageMeta` out, on `runs` and `delinquency` |
+    | A6 | `Dataset.columns` with name, type and description |
+    | A7 | Every status is an `enum`; no free-form status strings |
+
+    Two rules hold for every endpoint:
+
+    - **Read-only.** No endpoint changes anything (standards UI-64).
+    - **Failures are RFC 9457 `problem+json`**, plus a `Warning: stale` header on a `200` whose data
+      is older than the service's freshness claim (spec §7.6 "Failure").
+servers:
+  - url: http://localhost:8080
+    description: data-api-service (milestone M6). The stand-in server in `mock-api/` answers on this shape.
+security:
+  - ApiKeyAuth: []
+tags:
+  - name: platform
+    description: Runs, data quality and streams. Backed by `platform_meta`, Airflow and Prometheus.
+  - name: datasets
+    description: The Gold catalogue. Backed by the Iceberg catalog and `platform_meta`.
+  - name: revenue
+    description: Q2. Backed by `gold.monthly_revenue_v2`.
+  - name: claims
+    description: Q3 and Q4. Backed by `gold.claims_analytics`.
+  - name: delinquency
+    description: Q5. Backed by `gold.payment_delinquency`.
+  - name: customers
+    description: Q1. Backed by `gold.customer_360`.
+
+paths:
+  /v1/platform/summary:
+    get:
+      tags: [platform]
+      operationId: getPlatformSummary
+      summary: Is the platform healthy and fresh?
+      description: The numbers on the Overview page. One call, so the page never adds up several answers.
+      responses:
+        '200':
+          description: The platform's state.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformSummary'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/platform/runs:
+    get:
+      tags: [platform]
+      operationId: listRuns
+      summary: Which runs happened, newest first, and which failed?
+      description: |
+        Bronze batches (`platform_meta.batch_runs`) and Silver runs (`platform_meta.silver_runs`)
+        in one list, told apart by `kind`. Filtering, sorting and paging are the API's job
+        (standards UI-30, A5).
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: Bronze batch or Silver run. Both when absent.
+          schema:
+            $ref: '#/components/schemas/RunKind'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/RunStatus'
+        - name: sourceSystem
+          in: query
+          required: false
+          schema:
+            type: string
+            examples: [crm, policy, payment, claims, external]
+        - name: entity
+          in: query
+          required: false
+          description: The source entity, as the platform spells it.
+          schema:
+            type: string
+            examples: [customers, policies, payments, claims]
+        - name: from
+          in: query
+          required: false
+          description: Runs that started at or after this time.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          description: Runs that started before this time.
+          schema: { type: string, format: date-time }
+        - name: sort
+          in: query
+          required: false
+          description: "<field>:<direction>. Fields: startedAt, finishedAt, status."
+          schema:
+            type: string
+            pattern: '^(startedAt|finishedAt|status):(asc|desc)$'
+            default: 'startedAt:desc'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of runs.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunPage'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/platform/runs/{runId}:
+    get:
+      tags: [platform]
+      operationId: getRun
+      summary: What happened in this run, and why did it fail?
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: The `batch_id` or the Silver `run_id`, shown in full (standards UI-37).
+          schema: { type: string }
+      responses:
+        '200':
+          description: One run.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDetail'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/platform/quality:
+    get:
+      tags: [platform]
+      operationId: getQuality
+      summary: Which rules fail, and how many records are in quarantine?
+      description: |
+        One row per rule from `platform_meta.dq_results`, for the latest run of each entity.
+        `quarantine` counts quarantine records by `resolution_status` (§8.4).
+      parameters:
+        - name: entity
+          in: query
+          required: false
+          schema: { type: string }
+        - name: severity
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Severity'
+      responses:
+        '200':
+          description: Rule outcomes and the quarantine.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QualityReport'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/platform/streams:
+    get:
+      tags: [platform]
+      operationId: listStreams
+      summary: Are the streams behind the batch pipelines?
+      description: |
+        Feeds the Streaming page (version 2). In the contract so the stand-in server, the types and
+        the Overview summary are ready, and so that page is never blocked on a guess.
+      responses:
+        '200':
+          description: One entry per stream.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StreamList'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/datasets:
+    get:
+      tags: [datasets]
+      operationId: listDatasets
+      summary: What data exists, how fresh is it, and who owns it?
+      responses:
+        '200':
+          description: The Gold catalogue.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetList'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/datasets/{name}:
+    get:
+      tags: [datasets]
+      operationId: getDataset
+      summary: What does this dataset mean, column by column?
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The table name without its schema, as the platform spells it.
+          schema:
+            type: string
+            examples: [customer_360, monthly_revenue_v2, claims_analytics, policy_performance, payment_delinquency]
+      responses:
+        '200':
+          description: One dataset, with its columns.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dataset'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/revenue/monthly:
+    get:
+      tags: [revenue]
+      operationId: getMonthlyRevenue
+      summary: How much money did we receive each month? (Q2)
+      description: |
+        Money received per UTC month and policy type from `gold.monthly_revenue_v2`. `totals` is
+        made by the API over exactly the rows it returns, so the page never adds a column
+        (standards UI-30, A3).
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: First month, as its first day.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          description: Last month, as its first day.
+          schema: { type: string, format: date }
+        - name: policyType
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PolicyType'
+      responses:
+        '200':
+          description: The revenue series and its totals.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevenueResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/claims/analytics:
+    get:
+      tags: [claims]
+      operationId: getClaimsAnalytics
+      summary: Which insurance gets the most claims, and how long do they take? (Q3, Q4)
+      description: |
+        Rows from `gold.claims_analytics`. Percentiles and rates can't be added up in a browser,
+        so `totals` comes from the API (A3): it is the one figure for all policy types together.
+      parameters:
+        - name: month
+          in: query
+          required: false
+          description: Filing month, as its first day. All months when absent.
+          schema: { type: string, format: date }
+        - name: policyType
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PolicyType'
+      responses:
+        '200':
+          description: Claims by type over time, and the totals.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClaimsResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/delinquency:
+    get:
+      tags: [delinquency]
+      operationId: listDelinquency
+      summary: Which payments are overdue, and for how long? (Q5)
+      description: One snapshot day of `gold.payment_delinquency`, paged, with the day's totals.
+      parameters:
+        - name: asOf
+          in: query
+          required: false
+          description: The snapshot day. The latest published day when absent.
+          schema: { type: string, format: date }
+        - name: bucket
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgingBucket'
+        - name: policyType
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PolicyType'
+        - name: sort
+          in: query
+          required: false
+          description: "<field>:<direction>. Fields: daysOverdue, amount."
+          schema:
+            type: string
+            pattern: '^(daysOverdue|amount):(asc|desc)$'
+            default: 'daysOverdue:desc'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of overdue payments, with the day's totals.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DelinquencyResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/customers/{id}/360:
+    get:
+      tags: [customers]
+      operationId: getCustomer360
+      summary: Where does this customer stand?
+      description: One row of `gold.customer_360`. Personal data is masked, as Gold stores it (standards UI-63).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: One Customer 360 record.
+          headers:
+            Warning:
+              $ref: '#/components/headers/StaleWarning'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer360'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        Mapped to a role by the service (spec §7.6). A browser page can be read by anyone, so the
+        Next.js server holds this key and the browser never sees it (standards UI-62).
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number.
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      description: Rows per page. The page picks it from `limits.ts`.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+
+  headers:
+    StaleWarning:
+      description: |
+        Present on a `200` whose data is older than the service's freshness claim (spec §7.6).
+        The value is `stale`. The page shows the data and a stale notice (standards UI-28, UI-31).
+      schema: { type: string, enum: [stale] }
+
+  responses:
+    BadRequest:
+      description: A filter is wrong. Shown next to that filter (standards UI-28).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: No key, or a key the service does not know.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: The key's role may not see this data.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: No such run, dataset or customer.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unavailable:
+      description: Trino, Airflow or Prometheus can't answer right now. Never a partial answer.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ------------------------------------------------- A2, A5, A7: shared value types
+
+    Freshness:
+      type: object
+      description: |
+        A2. How current the answer is. Required in every answer that carries platform or Gold data,
+        with the same fields and names everywhere. The page prints `asOf` and `publishedAt`
+        (standards UI-31); it never works freshness out itself.
+      required: [asOf, stale, sampleData]
+      properties:
+        asOf:
+          type: string
+          format: date
+          description: The day the data answers for, in UTC.
+          examples: ['2026-12-16']
+        publishedAt:
+          type: [string, 'null']
+          format: date-time
+          description: When the last successful publish committed the snapshot. Null if never published.
+        snapshotId:
+          type: [string, 'null']
+          description: The Iceberg snapshot id, for an engineer who must find the exact data.
+        stale:
+          type: boolean
+          description: True when the service served older data, with `Warning` `stale` on the answer.
+        staleReason:
+          type: [string, 'null']
+          description: A short, safe sentence for the reader. Never a stack trace (standards UI-28).
+        sampleData:
+          type: boolean
+          description: True when the stand-in server answered (standards UI-26). The site shows a "Sample data" bar.
+
+    Problem:
+      type: object
+      description: |
+        RFC 9457 `application/problem+json`. The page maps `status`, `type` and `field` to its own
+        words and a next step; it never shows `detail` or a stack trace (standards UI-28).
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          description: A stable problem type URI.
+          examples: ['about:blank', 'https://nexus/problems/bad-filter']
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: [string, 'null']
+          description: For the log, not for the page.
+        instance:
+          type: [string, 'null']
+        code:
+          type: [string, 'null']
+          description: The service's own error code, for support.
+        field:
+          type: [string, 'null']
+          description: The query parameter at fault, for a `400`.
+
+    PageMeta:
+      type: object
+      description: A5. One paging shape with a total, for every paged endpoint (standards UI-46).
+      required: [page, pageSize, totalItems, totalPages]
+      properties:
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+        totalItems: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+
+    Exclusions:
+      type: object
+      description: A4. Records the platform left out, and why. Shown on the page (standards UI-34).
+      required: [label, count]
+      properties:
+        label:
+          type: string
+          description: The platform's own name for the exclusion.
+          examples: [excluded_payments, orphan_claims, orphan_paid_claims]
+        count: { type: integer, minimum: 0 }
+        reason: { type: [string, 'null'] }
+
+    Money:
+      type: object
+      description: |
+        A money amount. Always USD, always two decimals (standards UI-35). The API sends the value
+        and the page only formats it; it never adds or converts.
+      required: [amount, currency]
+      properties:
+        amount:
+          type: [string, 'null']
+          pattern: '^-?[0-9]+(\.[0-9]+)?$'
+          description: A decimal as a string, so no cent is lost in a float. Null is not zero (UI-33).
+          examples: ['1234.50']
+        currency: { type: string, enum: [USD] }
+
+    # ------------------------------------------------- A7: statuses as enums
+
+    RunKind:
+      type: string
+      enum: [BRONZE_BATCH, SILVER]
+      description: Which table the run comes from, `batch_runs` or `silver_runs`.
+
+    RunStatus:
+      type: string
+      enum: [RUNNING, COMMITTED, FAILED]
+      description: As `batch_runs.status` and `silver_runs.status` record it.
+
+    Severity:
+      type: string
+      enum: [error, warn]
+      description: As `dq_results.severity` and the rule files record it. `error` quarantines.
+
+    RuleCheck:
+      type: string
+      enum: [not_null, regex, expr, unique, exists_in]
+      description: The check type a rule uses (§8.1).
+
+    QuarantineStatus:
+      type: string
+      enum: [OPEN, FIXED_AT_SOURCE, ACCEPTED, IGNORED]
+      description: "`resolution_status` of a quarantine record (§8.4)."
+
+    PolicyType:
+      type: string
+      enum: [AUTO, HOME, HEALTH, LIFE, TRAVEL]
+
+    ClaimType:
+      type: string
+      enum: [COLLISION, THEFT, FIRE, WATER_DAMAGE, LIABILITY, MEDICAL, DEATH, TRAVEL_DELAY, OTHER]
+
+    AgingBucket:
+      type: string
+      enum: ['1-30', '31-60', '61-90', '90+']
+      description: Days overdue (§7.4.1).
+
+    StreamStatus:
+      type: string
+      enum: [HEALTHY, DEGRADED, DOWN]
+
+    DatasetStatus:
+      type: string
+      enum: [FRESH, STALE, NEVER_PUBLISHED]
+
+    # ------------------------------------------------- platform
+
+    PlatformSummary:
+      type: object
+      required: [freshness, generatedAt, runsLast24h, lastGoldPublish, datasets, streams, openQuarantine]
+      properties:
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        generatedAt:
+          type: string
+          format: date-time
+          description: When the service built this answer.
+        runsLast24h:
+          type: object
+          description: Run counts for the last 24 hours, made by the API.
+          required: [total, committed, failed, running, lastFailure]
+          properties:
+            total: { type: integer, minimum: 0 }
+            committed: { type: integer, minimum: 0 }
+            failed: { type: integer, minimum: 0 }
+            running: { type: integer, minimum: 0 }
+            lastFailure:
+              oneOf:
+                - $ref: '#/components/schemas/RunSummary'
+                - type: 'null'
+        lastGoldPublish:
+          $ref: '#/components/schemas/GoldPublish'
+        datasets:
+          type: object
+          required: [total, fresh, stale, neverPublished]
+          properties:
+            total: { type: integer, minimum: 0 }
+            fresh: { type: integer, minimum: 0 }
+            stale: { type: integer, minimum: 0 }
+            neverPublished: { type: integer, minimum: 0 }
+        streams:
+          type: object
+          required: [total, healthy, degraded, down]
+          properties:
+            total: { type: integer, minimum: 0 }
+            healthy: { type: integer, minimum: 0 }
+            degraded: { type: integer, minimum: 0 }
+            down: { type: integer, minimum: 0 }
+        openQuarantine:
+          type: object
+          required: [total, byStatus]
+          properties:
+            total: { type: integer, minimum: 0 }
+            byStatus:
+              type: object
+              required: [OPEN]
+              properties:
+                OPEN: { type: integer, minimum: 0 }
+                FIXED_AT_SOURCE: { type: integer, minimum: 0 }
+                ACCEPTED: { type: integer, minimum: 0 }
+                IGNORED: { type: integer, minimum: 0 }
+
+    GoldPublish:
+      type: object
+      description: The last `publish_gold` run (§9.1).
+      required: [status, datasetCount]
+      properties:
+        status:
+          type: string
+          enum: [PUBLISHED, BLOCKED, FAILED, NEVER]
+          description: |
+            `BLOCKED` is the DQ gate of §8.5 refusing to publish; the previous snapshot stays live.
+            `NEVER` means Gold has never been published.
+        runId: { type: [string, 'null'] }
+        publishedAt: { type: [string, 'null'], format: date-time }
+        asOf: { type: [string, 'null'], format: date }
+        datasetCount: { type: integer, minimum: 0 }
+        blockedReason: { type: [string, 'null'] }
+
+    RunSummary:
+      type: object
+      required: [runId, kind, status, sourceSystem, entity, startedAt, attempt]
+      properties:
+        runId:
+          type: string
+          description: Shown in full, or with a copy button (standards UI-37).
+        kind: { $ref: '#/components/schemas/RunKind' }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        sourceSystem: { type: string }
+        entity: { type: string }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+        attempt: { type: integer, minimum: 1 }
+        rowCount: { type: [integer, 'null'], minimum: 0 }
+        errorCode:
+          type: [string, 'null']
+          description: A short code for the failure, safe to show. The full text stays in `RunDetail.error`.
+
+    RunDetail:
+      allOf:
+        - $ref: '#/components/schemas/RunSummary'
+        - type: object
+          required: [freshness, dq]
+          properties:
+            freshness: { $ref: '#/components/schemas/Freshness' }
+            windowStart: { type: [string, 'null'], format: date-time }
+            windowEnd: { type: [string, 'null'], format: date-time }
+            contractVersion: { type: [integer, 'null'] }
+            bytes: { type: [integer, 'null'], minimum: 0 }
+            files: { type: [integer, 'null'], minimum: 0 }
+            rowsUpserted: { type: [integer, 'null'], minimum: 0 }
+            rowsQuarantined: { type: [integer, 'null'], minimum: 0 }
+            rowsDropped: { type: [integer, 'null'], minimum: 0 }
+            fullRebuild: { type: [boolean, 'null'] }
+            cursor: { type: [string, 'null'] }
+            pipelineRunId: { type: [string, 'null'] }
+            error:
+              type: [string, 'null']
+              description: The platform's own message, shown as plain text, never as HTML (standards UI-66).
+            dq:
+              type: array
+              description: The rule results this run produced (`platform_meta.dq_results`).
+              items: { $ref: '#/components/schemas/RuleResult' }
+            sourceBatches:
+              type: [array, 'null']
+              items: { type: string }
+              description: The batch ids a Silver run read.
+
+    RunPage:
+      type: object
+      required: [freshness, items, page, appliedSort]
+      properties:
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RunSummary' }
+        page: { $ref: '#/components/schemas/PageMeta' }
+        appliedSort:
+          type: string
+          description: Echo of the sort the API used, so the page can check it matches the URL.
+
+    RuleResult:
+      type: object
+      description: One row of `platform_meta.dq_results` (§8.6).
+      required: [ruleId, entity, sourceSystem, severity, check, passedCount, failedCount, checkedAt]
+      properties:
+        ruleId:
+          type: string
+          description: The platform's rule id, e.g. `PAY-001` (standards UI-37).
+          examples: [PAY-001, CUS-002]
+        entity: { type: string }
+        sourceSystem: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        check: { $ref: '#/components/schemas/RuleCheck' }
+        passedCount: { type: integer, minimum: 0 }
+        failedCount: { type: integer, minimum: 0 }
+        checkedAt: { type: string, format: date-time }
+        runId: { type: [string, 'null'] }
+        failureRate:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+          description: |
+            `failedCount ÷ (passedCount + failedCount)`, made by the API (standards UI-30). This is
+            the rate the DQ gate compares with its threshold (§8.5).
+
+    QualityReport:
+      type: object
+      required: [freshness, rules, quarantine, gate]
+      properties:
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/RuleResult' }
+        quarantine:
+          type: object
+          required: [open, byStatus]
+          properties:
+            open: { type: integer, minimum: 0 }
+            byStatus:
+              type: object
+              required: [OPEN]
+              properties:
+                OPEN: { type: integer, minimum: 0 }
+                FIXED_AT_SOURCE: { type: integer, minimum: 0 }
+                ACCEPTED: { type: integer, minimum: 0 }
+                IGNORED: { type: integer, minimum: 0 }
+        gate:
+          type: object
+          description: The DQ gate of §8.5, as it stands for the latest run of each entity.
+          required: [threshold, entities]
+          properties:
+            threshold:
+              type: number
+              minimum: 0
+              maximum: 1
+              examples: [0.05]
+            entities:
+              type: array
+              items:
+                type: object
+                required: [entity, errorRate, blocked]
+                properties:
+                  entity: { type: string }
+                  errorRate: { type: [number, 'null'], minimum: 0, maximum: 1 }
+                  blocked: { type: boolean }
+
+    StreamList:
+      type: object
+      required: [freshness, items]
+      properties:
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/StreamHealth' }
+
+    StreamHealth:
+      type: object
+      required: [name, status, checks]
+      properties:
+        name:
+          type: string
+          examples: [stream_payments_cdc, stream_policy_events]
+        status: { $ref: '#/components/schemas/StreamStatus' }
+        lastProgressAt: { type: [string, 'null'], format: date-time }
+        consumerLagEvents: { type: [integer, 'null'], minimum: 0 }
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, status]
+            properties:
+              name: { type: string }
+              status: { $ref: '#/components/schemas/StreamStatus' }
+              detail: { type: [string, 'null'] }
+
+    # ------------------------------------------------- datasets (A6)
+
+    DatasetColumn:
+      type: object
+      description: A6. One column of a Gold dataset, in the words of the Gold data dictionary (§7.4.1).
+      required: [name, type, description]
+      properties:
+        name:
+          type: string
+          description: The platform's own column name.
+          examples: [net_revenue, approval_rate]
+        type:
+          type: string
+          description: The Trino type, as the dictionary writes it.
+          examples: ['decimal(18,2)', bigint, date, string, timestamp]
+        description:
+          type: string
+          description: What the column means, matched to `docs/reference/gold.md` (standards UI-32).
+        nullable:
+          type: boolean
+          description: True when the column can be null, so the page can show "–" (standards UI-33).
+        unit:
+          type: [string, 'null']
+          description: '`USD` for money, `days` for durations, `ratio` for 0–1 values.'
+
+    DatasetSummary:
+      type: object
+      required: [name, qualifiedName, question, datasetVersion, owner, grain, refresh, status, freshness]
+      properties:
+        name:
+          type: string
+          description: The platform's own table name (standards UI-37).
+          examples: [customer_360, monthly_revenue_v2]
+        qualifiedName:
+          type: string
+          examples: ['lake.gold.monthly_revenue_v2']
+        question:
+          type: string
+          description: The business question the dataset answers (§2.1).
+        datasetVersion:
+          type: integer
+          minimum: 1
+          description: As §7.4 defines it; a breaking change is a new version, not an edit.
+        owner: { type: string }
+        grain: { type: string }
+        refresh: { type: string }
+        rowCount: { type: [integer, 'null'], minimum: 0 }
+        status: { $ref: '#/components/schemas/DatasetStatus' }
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        exclusions:
+          type: array
+          description: A4. What the last build left out, and why (standards UI-34).
+          items: { $ref: '#/components/schemas/Exclusions' }
+
+    Dataset:
+      allOf:
+        - $ref: '#/components/schemas/DatasetSummary'
+        - type: object
+          required: [columns]
+          properties:
+            inputs:
+              type: array
+              description: The Silver tables or files the dataset is built from.
+              items: { type: string }
+            keyColumns:
+              type: array
+              items: { type: string }
+            partitioning: { type: [string, 'null'] }
+            columns:
+              type: array
+              items: { $ref: '#/components/schemas/DatasetColumn' }
+
+    DatasetList:
+      type: object
+      required: [freshness, items]
+      properties:
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DatasetSummary' }
+
+    # ------------------------------------------------- revenue (Q2)
+
+    RevenueMonth:
+      type: object
+      description: One row of `gold.monthly_revenue_v2`.
+      required: [revenueMonth, policyType, completedPaymentCount, grossRevenue, refunds, netRevenue]
+      properties:
+        revenueMonth:
+          type: string
+          format: date
+          description: The UTC month, as its first day.
+        policyType: { $ref: '#/components/schemas/PolicyType' }
+        completedPaymentCount: { type: integer, minimum: 0 }
+        grossRevenue: { $ref: '#/components/schemas/Money' }
+        refunds: { $ref: '#/components/schemas/Money' }
+        netRevenue: { $ref: '#/components/schemas/Money' }
+
+    RevenueTotals:
+      type: object
+      description: A3. Over exactly the rows the answer returns, made by the API.
+      required: [from, to, monthCount, completedPaymentCount, grossRevenue, refunds, netRevenue]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        monthCount: { type: integer, minimum: 0 }
+        completedPaymentCount: { type: integer, minimum: 0 }
+        grossRevenue: { $ref: '#/components/schemas/Money' }
+        refunds: { $ref: '#/components/schemas/Money' }
+        netRevenue: { $ref: '#/components/schemas/Money' }
+
+    RevenueResponse:
+      type: object
+      required: [freshness, items, totals, exclusions]
+      properties:
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RevenueMonth' }
+        totals: { $ref: '#/components/schemas/RevenueTotals' }
+        exclusions:
+          type: array
+          items: { $ref: '#/components/schemas/Exclusions' }
+
+    # ------------------------------------------------- claims (Q3, Q4)
+
+    ClaimsRow:
+      type: object
+      description: One row of `gold.claims_analytics`.
+      required: [filedMonth, policyType, claimType, claimCount, totalClaimed, totalApproved, openClaims]
+      properties:
+        filedMonth: { type: string, format: date }
+        policyType: { $ref: '#/components/schemas/PolicyType' }
+        claimType: { $ref: '#/components/schemas/ClaimType' }
+        claimCount: { type: integer, minimum: 0 }
+        totalClaimed: { $ref: '#/components/schemas/Money' }
+        totalApproved: { $ref: '#/components/schemas/Money' }
+        approvalRate: { type: [number, 'null'], minimum: 0, maximum: 1 }
+        avgProcessingDays: { type: [number, 'null'], minimum: 0 }
+        p50ProcessingDays: { type: [number, 'null'], minimum: 0 }
+        p90ProcessingDays: { type: [number, 'null'], minimum: 0 }
+        openClaims: { type: integer, minimum: 0 }
+
+    ClaimsByType:
+      type: object
+      description: The same figures for one policy type, over every month in the answer.
+      required: [policyType, claimCount, totalClaimed, totalApproved, openClaims]
+      properties:
+        policyType: { $ref: '#/components/schemas/PolicyType' }
+        claimCount: { type: integer, minimum: 0 }
+        totalClaimed: { $ref: '#/components/schemas/Money' }
+        totalApproved: { $ref: '#/components/schemas/Money' }
+        approvalRate: { type: [number, 'null'], minimum: 0, maximum: 1 }
+        avgProcessingDays: { type: [number, 'null'], minimum: 0 }
+        p50ProcessingDays: { type: [number, 'null'], minimum: 0 }
+        p90ProcessingDays: { type: [number, 'null'], minimum: 0 }
+        openClaims: { type: integer, minimum: 0 }
+
+    ClaimsTotals:
+      type: object
+      description: |
+        A3. Every type together. Percentiles and rates are recomputed by the API over the claims
+        behind the answer; the browser could only add up what it was sent, which is wrong for these.
+      required: [claimCount, totalClaimed, totalApproved, openClaims, byType]
+      properties:
+        claimCount: { type: integer, minimum: 0 }
+        totalClaimed: { $ref: '#/components/schemas/Money' }
+        totalApproved: { $ref: '#/components/schemas/Money' }
+        approvalRate: { type: [number, 'null'], minimum: 0, maximum: 1 }
+        avgProcessingDays: { type: [number, 'null'], minimum: 0 }
+        p50ProcessingDays: { type: [number, 'null'], minimum: 0 }
+        p90ProcessingDays: { type: [number, 'null'], minimum: 0 }
+        openClaims: { type: integer, minimum: 0 }
+        byType:
+          type: array
+          items: { $ref: '#/components/schemas/ClaimsByType' }
+
+    ClaimsResponse:
+      type: object
+      required: [freshness, items, totals, exclusions]
+      properties:
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ClaimsRow' }
+        totals: { $ref: '#/components/schemas/ClaimsTotals' }
+        exclusions:
+          type: array
+          items: { $ref: '#/components/schemas/Exclusions' }
+
+    # ------------------------------------------------- delinquency (Q5)
+
+    DelinquencyRow:
+      type: object
+      description: One row of `gold.payment_delinquency` for the snapshot day.
+      required: [asOfDate, customerId, policyId, paymentId, amount, daysOverdue, agingBucket]
+      properties:
+        asOfDate: { type: string, format: date }
+        customerId: { type: integer, format: int64 }
+        policyId: { type: integer, format: int64 }
+        paymentId: { type: integer, format: int64 }
+        amount: { $ref: '#/components/schemas/Money' }
+        daysOverdue: { type: integer, minimum: 1 }
+        agingBucket: { $ref: '#/components/schemas/AgingBucket' }
+
+    DelinquencyBucketTotal:
+      type: object
+      required: [bucket, paymentCount, amount]
+      properties:
+        bucket: { $ref: '#/components/schemas/AgingBucket' }
+        paymentCount: { type: integer, minimum: 0 }
+        amount: { $ref: '#/components/schemas/Money' }
+
+    DelinquencyTotals:
+      type: object
+      description: A3. The day's overdue totals and the amount per bucket, made by the API.
+      required: [asOfDate, paymentCount, amount, buckets]
+      properties:
+        asOfDate: { type: string, format: date }
+        paymentCount: { type: integer, minimum: 0 }
+        amount: { $ref: '#/components/schemas/Money' }
+        buckets:
+          type: array
+          items: { $ref: '#/components/schemas/DelinquencyBucketTotal' }
+
+    DelinquencyResponse:
+      type: object
+      required: [freshness, asOfDate, items, page, totals, appliedSort]
+      properties:
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        asOfDate:
+          type: string
+          format: date
+          description: The snapshot day the answer is for, which may be earlier than the day asked for.
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DelinquencyRow' }
+        page: { $ref: '#/components/schemas/PageMeta' }
+        totals: { $ref: '#/components/schemas/DelinquencyTotals' }
+        appliedSort: { type: string }
+
+    # ------------------------------------------------- customer 360 (Q1, Q5)
+
+    Customer360:
+      type: object
+      description: One row of `gold.customer_360`. Masked personal data stays masked (standards UI-63).
+      required:
+        - customerId
+        - fullName
+        - emailMasked
+        - countryCode
+        - activePolicyCount
+        - totalAnnualPremium
+        - lifetimePaid
+        - outstandingAmount
+        - overdueAmount
+        - claimCount
+        - totalClaimed
+        - isActiveCustomer
+        - freshness
+      properties:
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        customerId: { type: integer, format: int64 }
+        fullName: { type: string }
+        emailMasked:
+          type: [string, 'null']
+          description: The first character, `***@` and the domain (`d***@yahoo.com`). Null when the customer has no email.
+        countryCode: { type: string }
+        region: { type: [string, 'null'] }
+        activePolicyCount: { type: integer, minimum: 0 }
+        totalAnnualPremium: { $ref: '#/components/schemas/Money' }
+        lifetimePaid: { $ref: '#/components/schemas/Money' }
+        outstandingAmount: { $ref: '#/components/schemas/Money' }
+        overdueAmount: { $ref: '#/components/schemas/Money' }
+        claimCount: { type: integer, minimum: 0 }
+        totalClaimed: { $ref: '#/components/schemas/Money' }
+        lastPaymentAt: { type: [string, 'null'], format: date-time }
+        isActiveCustomer:
+          type: boolean
+          description: "`activePolicyCount >= 1`: Q1 counts active customers with this."
