@@ -1,0 +1,603 @@
+{
+  "source": "docs/data-dictionary/gold.md",
+  "datasets": [
+    {
+      "name": "monthly_revenue_v2",
+      "question": "Money received per month and insurance type",
+      "datasetVersion": 2,
+      "superseded": false,
+      "supersededBy": null,
+      "owner": "Data Engineering",
+      "grain": "One row per (revenue_month, policy_type) in which a payment was received",
+      "refresh": "Daily at 02:00 UTC by publish_gold (§9.1), and after a backfill",
+      "inputs": [
+        "silver.payments",
+        "silver.policies"
+      ],
+      "keyColumns": [
+        "revenue_month",
+        "policy_type"
+      ],
+      "partitioning": null,
+      "columns": [
+        {
+          "name": "revenue_month",
+          "type": "date",
+          "description": "The UTC month of the payment's payment_date, as the first day of the month (2026-12-01).",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "policy_type",
+          "type": "string",
+          "description": "The type of the paid policy: AUTO, HOME, HEALTH, LIFE, TRAVEL, taken from silver.policies.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "completed_payment_count",
+          "type": "bigint",
+          "description": "How many payments were received in the month: status COMPLETED, or REFUNDED (a payment can only be refunded after it completed).",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "gross_revenue",
+          "type": "decimal(18,2)",
+          "description": "Sum of amount of those payments, USD: all the money received in the month.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "refunds",
+          "type": "decimal(18,2)",
+          "description": "Sum of amount of the ones that were later refunded, USD. 0 when there were none.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "net_revenue",
+          "type": "decimal(18,2)",
+          "description": "gross_revenue − refunds, USD: the money received in the month and kept.",
+          "nullable": false,
+          "unit": "USD"
+        }
+      ]
+    },
+    {
+      "name": "customer_360",
+      "question": "Who is the customer, and where do they stand?",
+      "datasetVersion": 1,
+      "superseded": false,
+      "supersededBy": null,
+      "owner": "Data Engineering",
+      "grain": "One row per customer that exists today (not deleted, not quarantined)",
+      "refresh": "Daily at 02:00 UTC by publish_gold (§9.1), and after a backfill",
+      "inputs": [
+        "silver.customers",
+        "silver.country_region",
+        "silver.policies",
+        "silver.payments",
+        "silver.claims"
+      ],
+      "keyColumns": [
+        "customer_id"
+      ],
+      "partitioning": null,
+      "columns": [
+        {
+          "name": "customer_id",
+          "type": "bigint",
+          "description": "The CRM's customer id.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "first_name and last_name, separated by a space.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "email_masked",
+          "type": "string",
+          "description": "The first character, *@ and the domain (d*@yahoo.com). The full address stays in Silver. Null when the customer has no email.",
+          "nullable": true,
+          "unit": null
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2, upper case.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "The country's region from the country_region reference file; null if the country is not in it.",
+          "nullable": true,
+          "unit": null
+        },
+        {
+          "name": "active_policy_count",
+          "type": "bigint",
+          "description": "Policies in force on the as-of date: status ACTIVE and the date between start_date and end_date.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "total_annual_premium",
+          "type": "decimal(18,2)",
+          "description": "Annual premium of those policies: premium_amount × 12, 4 or 1 for monthly, quarterly or annual billing.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "lifetime_paid",
+          "type": "decimal(18,2)",
+          "description": "Sum of the customer's COMPLETED payments. Refunded payments are not in it.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "outstanding_amount",
+          "type": "decimal(18,2)",
+          "description": "Sum of PENDING and FAILED payments: billed and not paid.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "overdue_amount",
+          "type": "decimal(18,2)",
+          "description": "The part of outstanding_amount whose due_date is before the as-of date.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "claim_count",
+          "type": "bigint",
+          "description": "Every claim the customer filed, open or closed.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "total_claimed",
+          "type": "decimal(18,2)",
+          "description": "Sum of their claim_amount.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "last_payment_at",
+          "type": "timestamp",
+          "description": "The latest payment_date of a received payment (COMPLETED or REFUNDED); null if none.",
+          "nullable": true,
+          "unit": null
+        },
+        {
+          "name": "is_active_customer",
+          "type": "boolean",
+          "description": "active_policy_count ≥ 1. Q1: active customers = rows where this is true.",
+          "nullable": false,
+          "unit": null
+        }
+      ]
+    },
+    {
+      "name": "claims_analytics",
+      "question": "Claims volume, approvals and processing time",
+      "datasetVersion": 1,
+      "superseded": false,
+      "supersededBy": null,
+      "owner": "Data Engineering",
+      "grain": "One row per (filed_month, policy_type, claim_type) with at least one claim",
+      "refresh": "Daily at 02:00 UTC by publish_gold (§9.1), and after a backfill",
+      "inputs": [
+        "silver.claims",
+        "silver.policies"
+      ],
+      "keyColumns": [
+        "filed_month",
+        "policy_type",
+        "claim_type"
+      ],
+      "partitioning": "filed_month",
+      "columns": [
+        {
+          "name": "filed_month",
+          "type": "date",
+          "description": "The UTC month of filed_at, as its first day.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "policy_type",
+          "type": "string",
+          "description": "The type of the claimed policy.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "COLLISION, THEFT, FIRE, … as filed.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "claim_count",
+          "type": "bigint",
+          "description": "Claims filed.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "total_claimed",
+          "type": "decimal(18,2)",
+          "description": "Sum of claim_amount.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "total_approved",
+          "type": "decimal(18,2)",
+          "description": "Sum of approved_amount (null amounts count as 0).",
+          "nullable": true,
+          "unit": "USD"
+        },
+        {
+          "name": "approval_rate",
+          "type": "decimal(10,4)",
+          "description": "(APPROVED + PAID) ÷ (APPROVED + PAID + REJECTED), by current status; null when nothing is decided yet.",
+          "nullable": true,
+          "unit": "ratio"
+        },
+        {
+          "name": "avg_processing_days",
+          "type": "decimal(10,2)",
+          "description": "Mean of closed_at − filed_at in days (fractional), over closed claims. Q4.",
+          "nullable": false,
+          "unit": "days"
+        },
+        {
+          "name": "p50_processing_days",
+          "type": "decimal(10,2)",
+          "description": "Its median (exact percentile, interpolated).",
+          "nullable": false,
+          "unit": "days"
+        },
+        {
+          "name": "p90_processing_days",
+          "type": "decimal(10,2)",
+          "description": "Its 90th percentile.",
+          "nullable": false,
+          "unit": "days"
+        },
+        {
+          "name": "open_claims",
+          "type": "bigint",
+          "description": "Claims with no closed_at yet: never approved, rejected or paid.",
+          "nullable": false,
+          "unit": null
+        }
+      ]
+    },
+    {
+      "name": "claim_outcomes",
+      "question": "The claims behind claims_analytics, for totals across its rows",
+      "datasetVersion": 1,
+      "superseded": false,
+      "supersededBy": null,
+      "owner": "Data Engineering",
+      "grain": "One row per claim (claim_id) whose policy is in Silver",
+      "refresh": "Daily at 02:00 UTC by publish_gold (§9.1), and after a backfill",
+      "inputs": [
+        "silver.claims",
+        "silver.policies"
+      ],
+      "keyColumns": [
+        "claim_id"
+      ],
+      "partitioning": "filed_month",
+      "columns": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "The claim. No customer and no free text: this table holds no personal data.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "filed_month",
+          "type": "date",
+          "description": "As in claims_analytics.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "policy_type",
+          "type": "string",
+          "description": "As in claims_analytics.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "As in claims_analytics.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "claim_amount",
+          "type": "decimal(18,2)",
+          "description": "The amount claimed.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "approved_amount",
+          "type": "decimal(18,2)",
+          "description": "The amount approved; 0 when none.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "is_decided",
+          "type": "boolean",
+          "description": "APPROVED, PAID or REJECTED now.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "is_approved",
+          "type": "boolean",
+          "description": "APPROVED or PAID now.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "processing_days",
+          "type": "double",
+          "description": "closed_at − filed_at in days, unrounded, so a percentile over any set of claims equals claims_analytics's for the same set. Null while open.",
+          "nullable": true,
+          "unit": "days"
+        },
+        {
+          "name": "is_open",
+          "type": "boolean",
+          "description": "No closed_at yet.",
+          "nullable": false,
+          "unit": null
+        }
+      ]
+    },
+    {
+      "name": "policy_performance",
+      "question": "Coverage, premium and loss ratio per month",
+      "datasetVersion": 1,
+      "superseded": false,
+      "supersededBy": null,
+      "owner": "Data Engineering",
+      "grain": "One row per (month, policy_type), from the first month with coverage to the as-of month, with no gaps",
+      "refresh": "Daily at 02:00 UTC by publish_gold (§9.1), and after a backfill",
+      "inputs": [
+        "silver.policies",
+        "silver.claims",
+        "silver.claim_status_events"
+      ],
+      "keyColumns": [
+        "month",
+        "policy_type"
+      ],
+      "partitioning": null,
+      "columns": [
+        {
+          "name": "month",
+          "type": "date",
+          "description": "The month, as its first day.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "policy_type",
+          "type": "string",
+          "description": "The type of insurance.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "active_policies",
+          "type": "bigint",
+          "description": "Policies covered on at least one day of the month.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "new_policies",
+          "type": "bigint",
+          "description": "Non-pending policies whose start_date is in the month.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "lapsed_policies",
+          "type": "bigint",
+          "description": "LAPSED policies last updated in the month.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "premium_written",
+          "type": "decimal(18,2)",
+          "description": "Annual premium of the month's new policies.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "premium_earned",
+          "type": "decimal(18,2)",
+          "description": "Σ annual premium × covered days in the month ÷ 365, summed exactly and rounded once.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "claims_paid",
+          "type": "decimal(18,2)",
+          "description": "approved_amount of claims whose first PAID event is in the month.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "loss_ratio",
+          "type": "decimal(10,4)",
+          "description": "claims_paid ÷ premium_earned; null when nothing was earned.",
+          "nullable": true,
+          "unit": "ratio"
+        }
+      ]
+    },
+    {
+      "name": "payment_delinquency",
+      "question": "Which payments are overdue today, and how long?",
+      "datasetVersion": 1,
+      "superseded": false,
+      "supersededBy": null,
+      "owner": "Data Engineering",
+      "grain": "One row per overdue payment per as_of_date",
+      "refresh": "Daily at 02:00 UTC by publish_gold (§9.1), and after a backfill",
+      "inputs": [
+        "silver.payments",
+        "silver.policies"
+      ],
+      "keyColumns": [
+        "as_of_date",
+        "payment_id"
+      ],
+      "partitioning": "as_of_date",
+      "columns": [
+        {
+          "name": "as_of_date",
+          "type": "date",
+          "description": "The day the snapshot answers for.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "customer_id",
+          "type": "bigint",
+          "description": "The payment and whom it belongs to.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "policy_id",
+          "type": "bigint",
+          "description": "The payment and whom it belongs to.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "payment_id",
+          "type": "bigint",
+          "description": "The payment and whom it belongs to.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "amount",
+          "type": "decimal(18,2)",
+          "description": "The amount due.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "days_overdue",
+          "type": "int",
+          "description": "as_of_date − due_date, in days (1 or more).",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "aging_bucket",
+          "type": "string",
+          "description": "1-30, 31-60, 61-90 or 90+ days.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "policy_type",
+          "type": "string",
+          "description": "The type of the payment's policy, looked up in every Silver policy. Null when Silver has no such policy (the payment is still listed), and on days published before M6, when the column was added.",
+          "nullable": true,
+          "unit": null
+        }
+      ]
+    },
+    {
+      "name": "monthly_revenue",
+      "question": "Money received per month and insurance type",
+      "datasetVersion": 1,
+      "superseded": true,
+      "supersededBy": "monthly_revenue_v2",
+      "owner": "Data Engineering",
+      "grain": "One row per (revenue_month, policy_type) in which a payment was received",
+      "refresh": "Daily at 02:00 UTC by publish_gold (§9.1), and after a backfill",
+      "inputs": [
+        "silver.payments",
+        "silver.policies"
+      ],
+      "keyColumns": [
+        "revenue_month",
+        "policy_type"
+      ],
+      "partitioning": null,
+      "columns": [
+        {
+          "name": "revenue_month",
+          "type": "date",
+          "description": "The UTC month of the payment's payment_date, as the first day of the month (2026-12-01).",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "policy_type",
+          "type": "string",
+          "description": "The type of the paid policy: AUTO, HOME, HEALTH, LIFE, TRAVEL, taken from silver.policies.",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "completed_payment_count",
+          "type": "bigint",
+          "description": "How many payments were received in the month: status COMPLETED, or REFUNDED (a payment can only be refunded after it completed).",
+          "nullable": false,
+          "unit": null
+        },
+        {
+          "name": "gross_revenue",
+          "type": "decimal(18,2)",
+          "description": "Sum of amount of those payments, USD: all the money received in the month.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "refunds",
+          "type": "decimal(18,2)",
+          "description": "Sum of amount of the ones that were later refunded, USD. 0 when there were none.",
+          "nullable": false,
+          "unit": "USD"
+        },
+        {
+          "name": "net_revenue",
+          "type": "decimal(18,2)",
+          "description": "gross_revenue − refunds, USD: the money received in the month and kept.",
+          "nullable": false,
+          "unit": "USD"
+        }
+      ]
+    }
+  ]
+}
