@@ -1,0 +1,159 @@
+# Monitoring (spec §12, §15.2): Prometheus, Grafana, Alertmanager and the exporters, in
+# the `monitoring` profile. Included by the root docker-compose.yml:
+#     docker compose --profile monitoring up -d --wait
+#
+# Host ports are published on 127.0.0.1 only, for the three UIs:
+#   Grafana      http://127.0.0.1:3001   login admin + GRAFANA_ADMIN_PASSWORD from .env
+#   Prometheus   http://127.0.0.1:9090
+#   Alertmanager http://127.0.0.1:9093
+# Exporters and Pushgateway stay inside the Docker network; Prometheus scrapes them.
+# Config lives in infrastructure/monitoring/ and is mounted read-only.
+# Prometheus keeps 7 days of data, so disk use stays bounded.
+#
+# Required .env value (compose reads it for every command): GRAFANA_ADMIN_PASSWORD.
+# Optional: POLICY_DB_MONITOR_PASSWORD and PAYMENT_DB_MONITOR_PASSWORD. Without them the matching
+# Postgres exporter still starts but reports pg_up = 0; the core profiles are not affected.
+
+services:
+  prometheus:
+    # Pinned by tag AND digest. Record changes in infrastructure/VERSIONS.md.
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.listen-address=:9090
+    volumes:
+      - ../monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}:9090"
+    depends_on:
+      alertmanager:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    mem_limit: 224m
+    restart: unless-stopped
+
+  alertmanager:
+    # Pinned by tag AND digest. Record changes in infrastructure/VERSIONS.md.
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    profiles: ["monitoring"]
+    volumes:
+      - ../monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_HOST_PORT:-9093}:9093"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9093/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    mem_limit: 64m
+    restart: unless-stopped
+
+  grafana:
+    # Pinned by tag AND digest. Record changes in infrastructure/VERSIONS.md.
+    image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Required from .env; compose refuses to start without it.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set it in .env (copy .env.example)}
+      # No sign-up, and no usage reports or update checks to grafana.com (§13).
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Keep memory low: no preinstalled plugins, and a Go heap limit at ~80% of mem_limit.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GOMEMLIMIT: 230MiB
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      # 3000 belongs to the frontend's dev server, so Grafana uses 3001.
+      - "127.0.0.1:${GRAFANA_HOST_PORT:-3001}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/api/health || curl -fsS http://127.0.0.1:3000/api/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    mem_limit: 288m
+    restart: unless-stopped
+
+  # Postgres exporters for the two CDC databases (spec §12.1, §12.2): replication slots and
+  # WAL for Debezium. They use the read-only `monitor` role (`pg_monitor`), created by
+  # infrastructure/postgres/init/01-roles.sh on fresh volumes or scripts/init_monitoring_roles.py.
+  postgres-exporter-policy:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
+    profiles: ["monitoring"]
+    environment:
+      DATA_SOURCE_URI: policy-db:5432/policy_db?sslmode=disable
+      DATA_SOURCE_USER: monitor
+      DATA_SOURCE_PASS: ${POLICY_DB_MONITOR_PASSWORD:-}
+    mem_limit: 24m
+    restart: unless-stopped
+
+  postgres-exporter-payment:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
+    profiles: ["monitoring"]
+    environment:
+      DATA_SOURCE_URI: payment-db:5432/payment_db?sslmode=disable
+      DATA_SOURCE_USER: monitor
+      DATA_SOURCE_PASS: ${PAYMENT_DB_MONITOR_PASSWORD:-}
+    mem_limit: 24m
+    restart: unless-stopped
+
+  # Kafka consumer group lag (spec §12.1, ConsumerLagHigh alert in §12.2).
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.12.0@sha256:c3e9a1ee6bdaea3f912e59d6faf2acde71264fa6182823bdd4626dd67fbc3451
+    profiles: ["monitoring"]
+    # kafka-exporter exits at once when the broker is unreachable. Wait for the kafka name
+    # to resolve first, so the exporter is quiet while the streaming profile is off, then
+    # restart it if Kafka stops later.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until nslookup kafka >/dev/null 2>&1; do sleep 10; done
+        exec /bin/kafka_exporter --kafka.server=kafka:9092
+    mem_limit: 32m
+    restart: unless-stopped
+
+  # Airflow sends StatsD metrics here (infrastructure/compose/orchestration.yml); Prometheus
+  # scrapes the converted Prometheus metrics (spec §12.1).
+  statsd-exporter:
+    image: prom/statsd-exporter:v0.31.0@sha256:1d5d341c4eb7abdd3445a3f85c3d498402b676ad29b4cf0421f5d280943871ab
+    profiles: ["monitoring"]
+    command:
+      - --statsd.listen-udp=:9125
+      - --statsd.listen-tcp=:9125
+      - --web.listen-address=:9102
+    mem_limit: 24m
+    restart: unless-stopped
+
+  # Batch jobs (extractors, Spark) push their last-run metrics here (spec §12.1).
+  # No volume: a restart clears pushed values; the jobs push again on their next run.
+  pushgateway:
+    image: prom/pushgateway:v1.11.5@sha256:bf6442633f6129d3e3f9861fa14c77bc012d74b33a1dd213d7b458b89ce3cc5d
+    profiles: ["monitoring"]
+    mem_limit: 24m
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:
+  alertmanager-data:

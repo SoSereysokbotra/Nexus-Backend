@@ -66,4 +66,17 @@ ALTER ROLE debezium SET default_transaction_read_only = on;
 SQL
 fi
 
-echo "edl: created roles ${EDL_ROLE_PREFIX}_owner, ${EDL_ROLE_PREFIX}_app, ${EDL_ROLE_PREFIX}_extract in ${POSTGRES_DB}"
+# Optional read-only monitoring role for postgres_exporter (spec §12.1, §13):
+# policy_db and payment_db pass it, the others do not. scripts/init_monitoring_roles.py
+# creates the same role on volumes initialised before this script existed.
+if [[ -n "${EDL_MONITOR_PASSWORD:-}" ]]; then
+  psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+    -v db="$POSTGRES_DB" -v monitor_pw="$EDL_MONITOR_PASSWORD" <<'SQL'
+CREATE ROLE monitor LOGIN PASSWORD :'monitor_pw';
+GRANT pg_monitor TO monitor;
+GRANT CONNECT ON DATABASE :"db" TO monitor;
+ALTER ROLE monitor SET default_transaction_read_only = on;
+SQL
+fi
+
+echo "edl: created roles ${EDL_ROLE_PREFIX}_owner, ${EDL_ROLE_PREFIX}_app, ${EDL_ROLE_PREFIX}_extract${EDL_MONITOR_PASSWORD:+, monitor}${EDL_DEBEZIUM_PASSWORD:+, debezium} in ${POSTGRES_DB}"

@@ -1,0 +1,13 @@
+# Grafana datasource, provisioned as code (spec §12.4). Read-only: edit files, not the UI.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s

@@ -1,0 +1,28 @@
+# Alertmanager configuration (spec §12.2, Q8 decided in v0.21).
+# Alerts show in the Alertmanager UI. There is no webhook yet.
+# To send alerts to a chat channel later, add a receiver and a route to it:
+#
+# route:
+#   receiver: default
+#   routes:
+#     - receiver: chat-webhook
+#       matchers:
+#         - severity="critical"
+#
+# receivers:
+#   - name: default
+#   - name: chat-webhook
+#     webhook_configs:
+#       - url: https://example.invalid/replace-with-channel-webhook
+#         send_resolved: true
+
+route:
+  receiver: default
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  # Null receiver: the Alertmanager UI shows every alert.
+  - name: default

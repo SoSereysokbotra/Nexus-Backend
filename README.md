@@ -49,6 +49,10 @@ images and the Maven dependencies, so allow 10–15 minutes.
 
 ```bash
 # 1. Configuration. The example values are fine for local development.
+#    Compose interpolates every service in every profile, so every required value must be
+#    in .env even when you do not start that profile (for example GRAFANA_ADMIN_PASSWORD
+#    for `monitoring`). POLICY_DB_MONITOR_PASSWORD and PAYMENT_DB_MONITOR_PASSWORD are
+#    optional: without them the Postgres exporter reports pg_up = 0.
 cp .env.example .env
 
 # 2. Python environment.
@@ -110,7 +114,20 @@ docker compose logs -f stream-payments-cdc-1   # one JSON line per micro-batch
 docker compose stop stream-payments-cdc
 ```
 
-To stop everything, run `docker compose --profile lake --profile apps down`. Add `-v` to also delete the data.
+To run the monitoring stack (M6; spec §12), put `GRAFANA_ADMIN_PASSWORD` in `.env` and start the `monitoring` profile:
+
+```bash
+docker compose --profile monitoring up -d --wait
+# Grafana http://127.0.0.1:3001 (admin + GRAFANA_ADMIN_PASSWORD), Prometheus :9090, Alertmanager :9093
+```
+
+The Postgres exporters use a read-only `monitor` role. Fresh database volumes get it from
+`infrastructure/postgres/init/01-roles.sh` when `POLICY_DB_MONITOR_PASSWORD` and
+`PAYMENT_DB_MONITOR_PASSWORD` are set; on volumes from an earlier milestone create it with
+`uv run python scripts/init_monitoring_roles.py`. Without these passwords the exporters still
+start and report `pg_up = 0`. See [rb-monitoring.md](docs/runbooks/rb-monitoring.md).
+
+To stop everything, run `docker compose --profile lake --profile apps down`. Add `-v` to also delete the data. Stop the monitoring containers with `docker compose --profile monitoring stop`.
 
 ## Tests and checks
 
@@ -150,5 +167,6 @@ Compose profiles keep the footprint small (spec §15.2). Measured in M1:
 | `sources` | three PostgreSQL databases, MongoDB | ≈ 310 MiB idle |
 | `apps` | the four services; also starts their databases | ≈ 1.05 GiB for the services |
 | `lake` | SeaweedFS, `platform_meta` | ≈ 330 MiB |
+| `monitoring` | Prometheus, Grafana, Alertmanager, exporters, Pushgateway | ≈ 370 MiB idle (M6; limits total 704 MiB) |
 
 Runbooks for operating the lake are in [docs/runbooks/](docs/runbooks/).

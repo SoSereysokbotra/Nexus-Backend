@@ -1,0 +1,70 @@
+# Prometheus configuration (spec §12, §15.3). Mounted read-only into the container.
+# Rules are added in a later step (infrastructure/monitoring/prometheus/rules/).
+# Retention is set on the command line in infrastructure/compose/monitoring.yml (7 days).
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+
+  # Spring Boot services (spec §12.1): Actuator + Micrometer, open endpoint /actuator/prometheus.
+  # The `service` label is the name the dashboards and alerts use. All services are in the
+  # Docker network; their host ports are not used here.
+  - job_name: spring-boot
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["customer-service:8081"]
+        labels:
+          service: customer-service
+      - targets: ["policy-service:8082"]
+        labels:
+          service: policy-service
+      - targets: ["payment-service:8083"]
+        labels:
+          service: payment-service
+      - targets: ["claims-service:8084"]
+        labels:
+          service: claims-service
+      - targets: ["data-api-service:8080"]
+        labels:
+          service: data-api-service
+
+  # postgres_exporter for the two CDC databases: replication slots (`pg_replication_slots_*`)
+  # and WAL (spec §12.1, §12.2 ReplicationSlotWALHigh).
+  - job_name: postgres-exporter
+    static_configs:
+      - targets: ["postgres-exporter-policy:9187"]
+        labels:
+          database: policy_db
+      - targets: ["postgres-exporter-payment:9187"]
+        labels:
+          database: payment_db
+
+  # Kafka consumer group lag (`kafka_consumergroup_lag`, spec §12.1, ConsumerLagHigh).
+  - job_name: kafka-exporter
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+
+  # Airflow StatsD metrics, converted by statsd-exporter (spec §12.1).
+  - job_name: statsd-exporter
+    static_configs:
+      - targets: ["statsd-exporter:9102"]
+
+  # Batch-job push metrics. honor_labels keeps the `job` and `instance` labels the job pushes.
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs:
+      - targets: ["pushgateway:9091"]

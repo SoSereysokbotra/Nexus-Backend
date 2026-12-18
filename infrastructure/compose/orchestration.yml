@@ -69,6 +69,11 @@ x-airflow-env: &airflow-env
   TRINO_HOST_PORT: "8080"
   STREAM_STALE_SECONDS: ${STREAM_STALE_SECONDS:-300}
   SILVER_FRESHNESS_MINUTES: ${SILVER_FRESHNESS_MINUTES:-120}
+  # StatsD to statsd-exporter in the monitoring profile (spec §12.1, §12.4).
+  AIRFLOW__METRICS__STATSD_ON: "True"
+  AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
+  AIRFLOW__METRICS__STATSD_PORT: "9125"
+  AIRFLOW__METRICS__STATSD_PREFIX: airflow
 
 services:
   airflow-db:

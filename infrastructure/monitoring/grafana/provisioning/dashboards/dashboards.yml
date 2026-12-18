@@ -1,0 +1,14 @@
+# Grafana dashboard provider (spec §12.4). The seven dashboards live in
+# infrastructure/monitoring/grafana/dashboards/ and are loaded from there at start.
+apiVersion: 1
+
+providers:
+  - name: edl
+    folder: EDL
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

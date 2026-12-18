@@ -65,6 +65,9 @@ services:
       EDL_APP_PASSWORD: ${POLICY_DB_APP_PASSWORD:?set it in .env}
       EDL_EXTRACT_PASSWORD: ${POLICY_DB_EXTRACT_PASSWORD:?set it in .env}
       EDL_DEBEZIUM_PASSWORD: ${DEBEZIUM_DB_PASSWORD:?set it in .env}
+      # Read-only monitor role for postgres_exporter (spec §12.1, monitoring profile). Optional:
+      # without it the role is not created and the exporter reports pg_up = 0.
+      EDL_MONITOR_PASSWORD: ${POLICY_DB_MONITOR_PASSWORD:-}
     ports:
       - "127.0.0.1:${POLICY_DB_HOST_PORT:-5434}:5432"
     volumes:
@@ -83,6 +86,9 @@ services:
       EDL_APP_PASSWORD: ${PAYMENT_DB_APP_PASSWORD:?set it in .env}
       EDL_EXTRACT_PASSWORD: ${PAYMENT_DB_EXTRACT_PASSWORD:?set it in .env}
       EDL_DEBEZIUM_PASSWORD: ${DEBEZIUM_DB_PASSWORD:?set it in .env}
+      # Read-only monitor role for postgres_exporter (spec §12.1, monitoring profile). Optional:
+      # without it the role is not created and the exporter reports pg_up = 0.
+      EDL_MONITOR_PASSWORD: ${PAYMENT_DB_MONITOR_PASSWORD:-}
     ports:
       - "127.0.0.1:${PAYMENT_DB_HOST_PORT:-5435}:5432"
     volumes:
