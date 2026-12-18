@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import sys
+import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -358,12 +359,14 @@ def latency_summary(df: DataFrame, *, event_epoch_seconds: Column, until: Column
         F.min("latency_s").alias("min_s"),
         F.percentile_approx("latency_s", [0.5, 0.95]).alias("pcts"),
         F.max("latency_s").alias("max_s"),
+        F.sum("latency_s").alias("sum_s"),
     ).first()
     if row is None or row["n"] == 0:
         return {}
     pcts = row["pcts"] or [None, None]
     return {
         "events": int(row["n"]),
+        "sum_s": round(float(row["sum_s"]), 3),
         "min_s": round(float(row["min_s"]), 3),
         "p50_s": round(float(pcts[0]), 3) if pcts[0] is not None else None,
         "p95_s": round(float(pcts[1]), 3) if pcts[1] is not None else None,
@@ -381,3 +384,67 @@ def log_batch_event(stream_name: str, epoch_id: int | str, metrics: dict) -> Non
         **metrics,
     }
     log.info(json.dumps(payload, separators=(",", ":"), default=str))
+
+
+def publish_batch_metrics(
+    stream_name: str,
+    *,
+    latency: dict | None,
+    entity: str,
+    counts: list[tuple[str, int, int]],
+    quarantine_open: int,
+) -> None:
+    """Best-effort Pushgateway metrics for one processed micro-batch (spec §12.1)."""
+    from ingestion import metrics
+
+    if latency:
+        metrics.record_stream_latency(stream_name, latency)
+    metrics.record_dq(entity=entity, counts=counts, quarantine_open=quarantine_open)
+
+
+def add_progress_listener(spark: SparkSession, stream_name: str) -> None:
+    """Push stream lag and progress timestamp from Spark's Kafka source progress (§12.1).
+
+    Spark 4.1 reports ``maxOffsetsBehindLatest`` (and avg/min) for the Kafka source in
+    StreamingQueryProgress, so no second Kafka offset query is needed. Listener callbacks run
+    on the driver; a push failure is ignored by :mod:`ingestion.metrics`.
+    """
+    from pyspark.sql.streaming.listener import StreamingQueryListener
+
+    from ingestion import metrics
+
+    class ProgressListener(StreamingQueryListener):
+        def onQueryStarted(self, event: object) -> None:
+            pass
+
+        def onQueryProgress(self, event: object) -> None:
+            progress = getattr(event, "progress", None)
+            if progress is None:
+                return
+            raw_ts = progress["timestamp"]
+            try:
+                progress_ts = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                progress_ts = time.time()
+            lag_events: int | None = None
+            for source in progress["sources"]:
+                values = source.get("metrics", {})
+                raw_lag = values.get("maxOffsetsBehindLatest")
+                if raw_lag is not None:
+                    try:
+                        lag_events = int(float(raw_lag))
+                    except (TypeError, ValueError):
+                        lag_events = None
+            batch_ms = progress["batchDuration"]
+            duration_s = round(float(batch_ms) / 1000.0, 3) if batch_ms is not None else None
+            metrics.record_stream_progress(
+                stream_name, progress_ts=progress_ts, lag_events=lag_events, duration_s=duration_s
+            )
+
+        def onQueryIdle(self, event: object) -> None:
+            pass
+
+        def onQueryTerminated(self, event: object) -> None:
+            pass
+
+    spark.streams.addListener(ProgressListener())

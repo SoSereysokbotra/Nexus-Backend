@@ -127,6 +127,10 @@ The Postgres exporters use a read-only `monitor` role. Fresh database volumes ge
 `uv run python scripts/init_monitoring_roles.py`. Without these passwords the exporters still
 start and report `pg_up = 0`. See [rb-monitoring.md](docs/runbooks/rb-monitoring.md).
 
+Batch jobs and streams push their last-run metrics to Pushgateway from inside the Docker network
+(Airflow, Spark and streaming containers set `PUSHGATEWAY_URL`). Host-side `uv run` jobs run without
+it and skip the push. Pushing is best-effort: when the monitoring profile is off, jobs still run.
+
 To stop everything, run `docker compose --profile lake --profile apps down`. Add `-v` to also delete the data. Stop the monitoring containers with `docker compose --profile monitoring stop`.
 
 ## Tests and checks

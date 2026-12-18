@@ -72,7 +72,7 @@ RUN set -eux; \
     uv venv --python 3.12 /opt/edl-venv; \
     uv pip install --python /opt/edl-venv/bin/python \
         "psycopg[binary]==3.3.10" "pyyaml==6.0.4" "python-dotenv==1.2.4" \
-        "pandas==3.1.2" "pyarrow==26.0.1"; \
+        "pandas==3.1.2" "pyarrow==26.0.1" "httpx==0.29.0"; \
     /opt/edl-venv/bin/python -c "import sys; assert sys.version_info[:2] == (3, 12), sys.version"
 ENV PYSPARK_PYTHON=/opt/edl-venv/bin/python \
     PYSPARK_DRIVER_PYTHON=/opt/edl-venv/bin/python

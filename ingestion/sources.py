@@ -255,6 +255,10 @@ class ClaimsApiSource:
     _cursor: str | None = field(init=False, default=None)
     _last_request: float = field(init=False, default=0.0)
     _clock_from_api: datetime | None = field(init=False, default=None)
+    # Retry counts of the last extractor run, pushed as last-run metrics (spec §12.1).
+    retry_counts: dict[str, int] = field(
+        init=False, default_factory=lambda: {"429": 0, "5xx": 0, "timeout": 0, "connection": 0}
+    )
 
     def __post_init__(self) -> None:
         if not self.contract.is_document:
@@ -348,16 +352,26 @@ class ClaimsApiSource:
             self._pace()
             try:
                 response = self._http().get("/v1/claims", params=params)
-            except httpx.TransportError:  # connection refused, timeout, reset
+            except httpx.TimeoutException:  # connection refused, timeout, reset
+                self.retry_counts["timeout"] += 1
+                failures += 1
+                if failures == self.max_page_attempts:
+                    raise
+                self.sleep(min(30.0, 2.0 ** (failures - 1)))
+                continue
+            except httpx.TransportError:
+                self.retry_counts["connection"] += 1
                 failures += 1
                 if failures == self.max_page_attempts:
                     raise
                 self.sleep(min(30.0, 2.0 ** (failures - 1)))
                 continue
             if response.status_code == 429:
+                self.retry_counts["429"] += 1
                 self.sleep(_retry_after(response, default=1.0))
                 continue
             if response.status_code >= 500:
+                self.retry_counts["5xx"] += 1
                 failures += 1
                 if failures == self.max_page_attempts:
                     raise RuntimeError(

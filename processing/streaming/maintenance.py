@@ -18,10 +18,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 
 from pyspark.sql import SparkSession
 
+from ingestion import metrics
 from processing.streaming.common import VALID_TABLE
 
 CDC_BRONZE_TABLES = (
@@ -106,11 +108,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     spark = SparkSession.builder.appName("edl-cdc-maintenance").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
+    began = time.monotonic()
     for table in targets:
         result = compact_table(
             spark, table, where=args.where, expire_older_than_days=args.keep_days, retention_days=args.retention_days
         )
         print(json.dumps(result, separators=(",", ":")), flush=True)
+    metrics.record_pipeline(
+        metrics.pipeline_name("maintenance", "bronze_cdc"),
+        round(time.monotonic() - began, 3),
+        stage="maintenance",
+    )
     spark.stop()
     return 0
 

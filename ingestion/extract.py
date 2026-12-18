@@ -38,7 +38,7 @@ import psycopg
 from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 from pymongo.errors import ConnectionFailure
 
-from ingestion import contracts, sources
+from ingestion import contracts, metrics, sources
 from ingestion.bronze import BatchWriter, staging_prefix
 from ingestion.contracts import Contract
 from ingestion.metadata.store import HISTORY_START, BatchSpec, MetadataStore
@@ -170,6 +170,16 @@ class Extractor:
                 separators=(",", ":"),
             )
         )
+        if result.status in ("COMMITTED", "SKIPPED"):
+            metrics.record_extraction(
+                source=contract.source_system,
+                entity=contract.source_entity,
+                pipeline=metrics.pipeline_name("extract", contract.name),
+                records=result.rows,
+                bytes_written=result.bytes,
+                duration_s=result.duration_s,
+                retries=getattr(source, "retry_counts", None),
+            )
         return result
 
     def _attempt(

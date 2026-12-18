@@ -159,3 +159,10 @@ def total_rows(df: DataFrame) -> int:
 def rejection_rate(rejected: int, total: int) -> float:
     """Share of rows rejected by an `error` rule; a run over this share is alarming (§8.5)."""
     return 0.0 if total == 0 else rejected / total
+
+
+def quarantine_open_count(spark, table: str) -> int:
+    """Number of OPEN rows in a quarantine table; 0 when the table does not exist yet (§12.1)."""
+    if not spark.catalog.tableExists(table):
+        return 0
+    return int(spark.table(table).filter(F.col("resolution_status") == F.lit("OPEN")).count())

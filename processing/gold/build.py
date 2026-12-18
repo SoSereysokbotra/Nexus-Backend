@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 import uuid
 from datetime import UTC, date, datetime
 from types import ModuleType
@@ -36,6 +37,7 @@ from types import ModuleType
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
+from ingestion import metrics
 from ingestion.metadata.store import MetadataStore
 from processing.common import paths, tables
 from processing.gold import (
@@ -171,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     with MetadataStore() as metadata:
         for name in names:
             started_at = datetime.now(UTC)
+            began = time.monotonic()
             summary, error = None, None
             try:
                 summary = publish(
@@ -191,6 +194,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps({"dataset": name, "status": "FAILED", "error": error}), flush=True)
             else:
                 print(json.dumps(summary, default=str), flush=True)
+                metrics.record_pipeline(
+                    metrics.pipeline_name("gold", str(summary["dataset"])),
+                    round(time.monotonic() - began, 3),
+                    stage="gold",
+                )
             metadata.record_gold_publish(
                 outcome(
                     name,

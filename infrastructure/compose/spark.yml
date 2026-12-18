@@ -93,9 +93,13 @@ services:
       # The jobs import ingestion.contracts and ingestion.metadata.store from the mounted
       # repository, so the contract and the metadata rules have one implementation (§4, §5).
       PYTHONPATH: /opt/edl
+      # Last-run metrics for Pushgateway in the monitoring profile (optional; failures are ignored).
+      PUSHGATEWAY_URL: http://pushgateway:9091
     volumes: &spark-job-volumes
       - ../..:/opt/edl:ro
       - spark-events:/tmp/spark-events
+    # Docker DNS takes 7 s to reject a stopped service name (pushgateway); fail fast instead.
+    dns_opt: ["timeout:1", "attempts:1"]
     depends_on:
       spark-worker:
         condition: service_healthy
@@ -113,6 +117,7 @@ services:
     working_dir: /opt/edl
     environment: *spark-job-env
     volumes: *spark-job-volumes
+    dns_opt: ["timeout:1", "attempts:1"]
     depends_on:
       spark-worker:
         condition: service_healthy

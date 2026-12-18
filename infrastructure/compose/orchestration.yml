@@ -74,6 +74,9 @@ x-airflow-env: &airflow-env
   AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
   AIRFLOW__METRICS__STATSD_PORT: "9125"
   AIRFLOW__METRICS__STATSD_PREFIX: airflow
+  # Batch jobs push last-run metrics here (in-network only). The monitoring profile is optional:
+  # when pushgateway is not running the push fails silently and the job continues.
+  PUSHGATEWAY_URL: http://pushgateway:9091
 
 services:
   airflow-db:
@@ -113,6 +116,8 @@ services:
       - airflow-logs:/opt/airflow/logs
     ports:
       - "127.0.0.1:${AIRFLOW_HOST_PORT:-8087}:8080"
+    # Docker DNS takes 7 s to reject a stopped service name (pushgateway); fail fast instead.
+    dns_opt: ["timeout:1", "attempts:1"]
     depends_on:
       airflow-db:
         condition: service_healthy

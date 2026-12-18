@@ -33,13 +33,14 @@ import hashlib
 import io
 import json
 import sys
+import time
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from ingestion import contracts
+from ingestion import contracts, metrics
 from ingestion.bronze import FileBatchWriter
 from ingestion.contracts import Contract, ContractError
 from ingestion.metadata.store import BatchSpec, MetadataStore
@@ -342,15 +343,31 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         landing = S3ObjectStore.from_env("landing")
         bronze = S3ObjectStore.from_env("bronze")
+        per_contract: list[tuple[Contract, list[FileReport], float]] = []
         with MetadataStore() as metadata:
             ingestor = ExternalFileIngestor(landing, bronze, metadata)
-            reports = [report for contract in selected for report in ingestor.run(contract)]
+            for contract in selected:
+                began = time.monotonic()
+                contract_reports = ingestor.run(contract)
+                per_contract.append((contract, contract_reports, round(time.monotonic() - began, 3)))
     except ContractError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    reports = [report for _, contract_reports, _ in per_contract for report in contract_reports]
     for report in reports:
         print(json.dumps(asdict(report), default=str))
+    for contract, contract_reports, duration_s in per_contract:
+        ingested = [r for r in contract_reports if r.outcome == "ingested"]
+        metrics.record_extraction(
+            source=contract.source_system,
+            entity=contract.source_entity,
+            pipeline=metrics.pipeline_name("external", contract.source_entity),
+            records=sum(r.rows for r in ingested),
+            bytes_written=sum(r.bytes for r in ingested),
+            duration_s=duration_s,
+            success=not any(r.outcome == "rejected" for r in contract_reports),
+        )
     counts = {outcome: sum(1 for r in reports if r.outcome == outcome) for outcome in OUTCOMES}
     summary = ", ".join(f"{counts[outcome]} {outcome}" for outcome in OUTCOMES)
     print(f"files: {len(reports)} ({summary})")

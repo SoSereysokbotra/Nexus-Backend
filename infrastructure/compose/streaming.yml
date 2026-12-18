@@ -39,9 +39,13 @@ x-spark-streaming-job: &spark-streaming-job
     KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     STREAMING_TRIGGER_SECONDS: ${STREAMING_TRIGGER_SECONDS:-15}
     PYTHONPATH: /opt/edl
+    # Stream metrics for Pushgateway in the monitoring profile (optional; failures are ignored).
+    PUSHGATEWAY_URL: http://pushgateway:9091
   volumes:
     - ../..:/opt/edl:ro
     - spark-events:/tmp/spark-events
+  # Docker DNS takes 7 s to reject a stopped service name (pushgateway); fail fast instead.
+  dns_opt: ["timeout:1", "attempts:1"]
   mem_limit: 1024m
   restart: unless-stopped
 

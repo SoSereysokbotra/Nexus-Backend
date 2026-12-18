@@ -333,6 +333,13 @@ def process_batch(
             ),
         }
         common.log_batch_event(query_name, epoch_id, metrics)
+        common.publish_batch_metrics(
+            query_name,
+            latency=metrics["latency"],
+            entity=contract.source_entity,
+            counts=counts,
+            quarantine_open=engine.quarantine_open_count(spark, quarantine_table),
+        )
         return metrics
     finally:
         good.unpersist()
@@ -362,6 +369,7 @@ def run_stream(
         .foreachBatch(lambda batch_df, epoch_id: process_batch(batch_df, epoch_id, stream=common.stream_id(batch_df)))
     )
     trigger = writer.trigger(availableNow=True) if once else writer.trigger(processingTime=f"{trigger_seconds} seconds")
+    common.add_progress_listener(spark, QUERY_NAME)
     query = trigger.start()
     query.awaitTermination()
 

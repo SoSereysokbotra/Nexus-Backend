@@ -28,13 +28,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from ingestion import contracts
+from ingestion import contracts, metrics
 from ingestion.contracts import Contract
 from ingestion.metadata.store import BatchRun, MetadataStore
 from processing.common import paths, tables
@@ -89,15 +90,18 @@ def bronze_uris(batches: list[BatchRun]) -> list[str]:
 
 def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, full: bool = False) -> Summary:
     """Loads one Silver table; returns what happened (see the module docstring)."""
+    began = time.monotonic()
     contract = contracts.load(spec.contract)
     system, entity = contract.source_system, contract.source_entity
     summary = Summary(spec.entity, "SKIPPED")
+    pipeline = metrics.pipeline_name("silver", spec.entity)
 
     batches = metadata.committed_batches(system, entity) if full else metadata.pending_batches(system, entity)
     files = bronze_uris(batches)
     rules = dq_rules.for_entity(spec.entity)
     if not files:
         _refresh_orphans(spark, spec, contract, rules)
+        metrics.record_pipeline(pipeline, round(time.monotonic() - began, 3), stage="silver")
         return summary
 
     run_id = run_id_for(contract.name, batches, datetime.now(UTC))
@@ -147,6 +151,12 @@ def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, ful
             rows_dropped=summary.rows_dropped,
         )
         summary.status = "COMMITTED"
+        metrics.record_dq(
+            entity=spec.entity,
+            counts=counts,
+            quarantine_open=engine.quarantine_open_count(spark, spec.quarantine_table),
+        )
+        metrics.record_pipeline(pipeline, round(time.monotonic() - began, 3), stage="silver")
         return summary
     except BaseException as err:
         metadata.fail_silver(run_id, f"{type(err).__name__}: {err}")
