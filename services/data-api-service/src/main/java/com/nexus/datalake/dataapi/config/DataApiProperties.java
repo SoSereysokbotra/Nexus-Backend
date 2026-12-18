@@ -18,6 +18,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param rulesDirectory    the DQ rule files ({@code data-quality/rules}), for each rule's check type
  * @param streamStaleAfter  a stream with no Bronze commit for this long is reported DEGRADED
  * @param connect           Kafka Connect, for the stream connectors' state
+ * @param prometheus        Prometheus HTTP API, for stream consumer lag (optional monitoring)
  * @param meta              {@code platform_meta}, read as {@code platform_extract}
  * @param trino             Trino, as the Gold user and as the audited PII user
  */
@@ -30,11 +31,16 @@ public record DataApiProperties(
         String rulesDirectory,
         @DefaultValue("15m") Duration streamStaleAfter,
         @DefaultValue Connect connect,
+        @DefaultValue Prometheus prometheus,
         Meta meta,
         Trino trino) {
 
     public record Connect(@DefaultValue("http://kafka-connect:8083") String url,
             @DefaultValue("3s") Duration timeout) {
+    }
+
+    public record Prometheus(@DefaultValue("http://prometheus:9090") String url,
+            @DefaultValue("2s") Duration timeout) {
     }
 
     public record Meta(String url, String username, @Nullable String password,

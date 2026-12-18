@@ -31,6 +31,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class DelinquencyService {
 
+    public static final String ENDPOINT = "/v1/delinquency";
+
     public static final String DATASET = "payment_delinquency";
 
     public static final String DEFAULT_SORT = "daysOverdue:desc";
@@ -62,7 +64,7 @@ public class DelinquencyService {
         String key = String.join("|", "delinquency", String.valueOf(asked), String.valueOf(bucket),
                 String.valueOf(policyType), sort.applied(), String.valueOf(paging.page()),
                 String.valueOf(paging.pageSize()));
-        GoldCache.Served<Loaded> served = this.cache.get(List.of(DATASET), key, () -> {
+        GoldCache.Served<Loaded> served = this.cache.get(ENDPOINT, List.of(DATASET), key, () -> {
             LocalDate day = this.gold.delinquencyDay(asked).orElseThrow(() -> DataApiException.notFound("NO_SNAPSHOT",
                     asked == null ? "No overdue-payment snapshot has been published yet."
                             : "No overdue-payment snapshot was published on or before " + asked + ".",

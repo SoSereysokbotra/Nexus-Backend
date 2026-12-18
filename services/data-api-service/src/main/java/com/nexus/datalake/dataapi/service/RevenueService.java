@@ -22,6 +22,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class RevenueService {
 
+    public static final String ENDPOINT = "/v1/revenue/monthly";
+
     public static final String DATASET = "monthly_revenue_v2";
 
     record Loaded(List<RevenueRow> rows, Freshness freshness, List<Exclusion> exclusions) {
@@ -44,7 +46,8 @@ public class RevenueService {
         LocalDate to = Filters.month(toParam, "to");
         Filters.ordered(from, to, "to");
         String policyType = Filters.oneOf(policyTypeParam, Filters.POLICY_TYPES, "policyType");
-        GoldCache.Served<Loaded> served = this.cache.get(List.of(DATASET), "revenue|" + from + "|" + to + "|" + policyType,
+        GoldCache.Served<Loaded> served = this.cache.get(ENDPOINT, List.of(DATASET),
+                "revenue|" + from + "|" + to + "|" + policyType,
                 () -> new Loaded(this.gold.revenue(from, to, policyType),
                         GoldSupport.freshness(this.support.snapshot(DATASET)), this.support.exclusions(DATASET)));
         Loaded loaded = served.value();

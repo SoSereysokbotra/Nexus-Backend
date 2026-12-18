@@ -17,9 +17,9 @@ import org.springframework.stereotype.Service;
 
 /**
  * The two streams' health (ADR-012), from what the service can see: the Debezium connector's
- * state in Kafka Connect (as {@link ConnectorWatcher} last read it), and the stream's last Bronze
- * commit. Consumer lag needs Kafka offsets,
- * which reach the service with Prometheus (M6 monitoring); until then it is null.
+ * state in Kafka Connect (as {@link ConnectorWatcher} last read it), the stream's last Bronze
+ * commit, and consumer lag from Prometheus (as {@link StreamLagWatcher} last read it; null when
+ * Prometheus or the metric is unavailable, or before the first poll).
  */
 @Service
 public class StreamService {
@@ -42,14 +42,18 @@ public class StreamService {
 
     private final ConnectorWatcher connect;
 
+    private final StreamLagWatcher lag;
+
     private final GoldRepository gold;
 
     private final Duration staleAfter;
 
     private final Clock clock;
 
-    public StreamService(ConnectorWatcher connect, GoldRepository gold, DataApiProperties properties, Clock clock) {
+    public StreamService(ConnectorWatcher connect, StreamLagWatcher lag, GoldRepository gold,
+            DataApiProperties properties, Clock clock) {
         this.connect = connect;
+        this.lag = lag;
         this.gold = gold;
         this.staleAfter = properties.streamStaleAfter();
         this.clock = clock;
@@ -65,7 +69,7 @@ public class StreamService {
         Instant lastCommit = this.gold.lastBronzeCommit(stream.bronzeTable()).orElse(null);
         PlatformView.Check commits = commitCheck(stream.bronzeTable(), lastCommit, now, this.staleAfter);
         List<PlatformView.Check> checks = List.of(connector, commits);
-        return new PlatformView.Stream(stream.name(), worst(checks), lastCommit, null, checks);
+        return new PlatformView.Stream(stream.name(), worst(checks), lastCommit, this.lag.lag(stream.name()), checks);
     }
 
     static PlatformView.Check connectorCheck(String name, ConnectorState state) {

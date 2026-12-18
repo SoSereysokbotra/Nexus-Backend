@@ -13,6 +13,7 @@ import com.nexus.datalake.dataapi.error.UnavailableException;
 import com.nexus.datalake.dataapi.repository.GoldRepository;
 import com.nexus.datalake.dataapi.repository.GoldSnapshot;
 import com.nexus.datalake.dataapi.service.Catalogue;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -62,6 +63,18 @@ class GoldCacheTest {
             throw DataApiException.notFound("X", "missing");
         })).isInstanceOf(DataApiException.class).isNotInstanceOf(UnavailableException.class);
         assertThat(cache.size()).isZero();
+    }
+
+    @Test
+    void theHitRatioGaugeIsPerEndpoint() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        GoldCache cache = new GoldCache(Duration.ofHours(1), 10, registry);
+        cache.get("/v1/a", List.of("a"), "q", () -> "first");
+        cache.get("/v1/a", List.of("a"), "q", () -> "second");
+        assertThat(cache.hitRatio("/v1/a")).isEqualTo(0.5);
+        assertThat(registry.get(GoldCache.HIT_RATIO_METRIC).tag("endpoint", "/v1/a").gauge().value())
+                .isEqualTo(0.5);
+        assertThat(registry.find(GoldCache.HIT_RATIO_METRIC).tag("endpoint", "/v1/b").gauge()).isNull();
     }
 
     @Test

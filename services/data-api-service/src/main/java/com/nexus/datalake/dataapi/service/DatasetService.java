@@ -25,6 +25,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class DatasetService {
 
+    public static final String ENDPOINT = "/v1/datasets";
+
     public static final String FRESH = "FRESH";
 
     public static final String STALE = "STALE";
@@ -80,7 +82,7 @@ public class DatasetService {
 
     /** Every dataset's summary, and the catalogue's freshness: that of the latest publish. */
     public States states() {
-        GoldCache.Served<Loaded> served = this.cache.get(this.catalogue.names(), "catalogue",
+        GoldCache.Served<Loaded> served = this.cache.get(ENDPOINT, this.catalogue.names(), "catalogue",
                 () -> new Loaded(this.gold.snapshots(this.catalogue.names()), this.meta.exclusions()));
         Loaded loaded = served.value();
         Instant now = this.clock.instant();

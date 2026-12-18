@@ -29,6 +29,7 @@ import com.nexus.datalake.dataapi.repository.MetaRepository.GoldPublishRow;
 import com.nexus.datalake.dataapi.repository.MetaRepository.Run;
 import com.nexus.datalake.dataapi.repository.MetaRepository.RunExtras;
 import com.nexus.datalake.dataapi.repository.MetaRepository.RunFilter;
+import com.nexus.datalake.dataapi.repository.PrometheusClient;
 import com.nexus.datalake.dataapi.view.DatasetView;
 import com.nexus.datalake.dataapi.view.PlatformView;
 import com.nexus.datalake.dataapi.view.QualityView;
@@ -62,6 +63,10 @@ class PlatformServicesTest {
 
     final ConnectorWatcher watcher = new ConnectorWatcher(this.connect);
 
+    final PrometheusClient prometheus = mock(PrometheusClient.class);
+
+    final StreamLagWatcher lagWatcher = new StreamLagWatcher(this.prometheus);
+
     final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
     final FreshnessPolicy policy = new FreshnessPolicy(Duration.ofHours(48));
@@ -70,7 +75,7 @@ class PlatformServicesTest {
 
     final DataApiProperties properties = new DataApiProperties(Duration.ofHours(48), Duration.ofHours(24), 100, 0.05,
             "src/test/resources/rules", Duration.ofMinutes(15), new DataApiProperties.Connect("http://connect", Duration.ofSeconds(1)),
-            null, null);
+            new DataApiProperties.Prometheus("http://prometheus", Duration.ofSeconds(1)), null, null);
 
     GoldSupport support;
 
@@ -85,7 +90,7 @@ class PlatformServicesTest {
         this.support = new GoldSupport(this.gold, this.meta, this.policy, this.clock);
         this.datasets = new DatasetService(this.catalogue, this.gold, this.meta, this.support,
                 new GoldCache(Duration.ofHours(24), 100), this.policy, this.clock);
-        this.streams = new StreamService(this.watcher, this.gold, this.properties, this.clock);
+        this.streams = new StreamService(this.watcher, this.lagWatcher, this.gold, this.properties, this.clock);
         this.platform = new PlatformService(this.meta, this.gold, this.datasets, this.streams,
                 new RuleCatalogue(this.properties), this.support, this.properties, this.clock);
         when(this.meta.lastPublishedAt()).thenReturn(Optional.of(NOW.minus(Duration.ofHours(8))));
@@ -156,6 +161,24 @@ class PlatformServicesTest {
         assertThat(list.getFirst().consumerLagEvents()).isNull();
         assertThat(list.get(1).checks()).extracting(PlatformView.Check::status)
                 .containsExactly(StreamService.DOWN, StreamService.DEGRADED);
+    }
+
+    @Test
+    void consumerLagComesFromTheLastPrometheusPoll() {
+        when(this.connect.state(any())).thenReturn(new ConnectorState(true, "RUNNING", List.of("RUNNING")));
+        when(this.gold.lastBronzeCommit(any())).thenReturn(Optional.of(NOW));
+        assertThat(this.streams.streams().getFirst().consumerLagEvents()).isNull();
+
+        when(this.prometheus.streamLag("stream_payments_cdc")).thenReturn(Optional.of(42L));
+        when(this.prometheus.streamLag("stream_policy_events")).thenReturn(Optional.empty());
+        this.lagWatcher.poll();
+        List<PlatformView.Stream> list = this.streams.streams();
+        assertThat(list.getFirst().consumerLagEvents()).isEqualTo(42L);
+        assertThat(list.get(1).consumerLagEvents()).isNull();
+
+        when(this.prometheus.streamLag("stream_payments_cdc")).thenReturn(Optional.empty());
+        this.lagWatcher.poll();
+        assertThat(this.streams.streams().getFirst().consumerLagEvents()).isNull();
     }
 
     @Test
@@ -339,7 +362,7 @@ class PlatformServicesTest {
     @Test
     void aMissingRulesDirectoryStopsTheService() {
         DataApiProperties wrong = new DataApiProperties(Duration.ofHours(48), Duration.ofHours(24), 100, 0.05,
-                "does/not/exist", Duration.ofMinutes(15), this.properties.connect(), null, null);
+                "does/not/exist", Duration.ofMinutes(15), this.properties.connect(), this.properties.prometheus(), null, null);
         assertThatThrownBy(() -> new RuleCatalogue(wrong)).isInstanceOf(IllegalStateException.class);
     }
 }

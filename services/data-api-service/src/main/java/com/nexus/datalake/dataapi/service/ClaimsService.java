@@ -28,6 +28,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class ClaimsService {
 
+    public static final String ENDPOINT = "/v1/claims/analytics";
+
     public static final String DATASET = "claims_analytics";
 
     public static final String OUTCOMES = "claim_outcomes";
@@ -50,7 +52,8 @@ public class ClaimsService {
     public ClaimsView analytics(@Nullable String monthParam, @Nullable String policyTypeParam) {
         LocalDate month = Filters.month(monthParam, "month");
         String policyType = Filters.oneOf(policyTypeParam, Filters.POLICY_TYPES, "policyType");
-        GoldCache.Served<Loaded> served = this.cache.get(List.of(DATASET, OUTCOMES), "claims|" + month + "|" + policyType,
+        GoldCache.Served<Loaded> served = this.cache.get(ENDPOINT, List.of(DATASET, OUTCOMES),
+                "claims|" + month + "|" + policyType,
                 () -> new Loaded(this.gold.claims(month, policyType), this.gold.claimOutcomes(month, policyType),
                         GoldSupport.freshness(this.support.snapshot(DATASET)), this.support.exclusions(DATASET)));
         Loaded loaded = served.value();

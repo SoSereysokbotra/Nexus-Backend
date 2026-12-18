@@ -29,6 +29,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class CustomerService {
 
+    public static final String ENDPOINT = "/v1/customers/{id}/360";
+
     public static final String DATASET = "customer_360";
 
     public static final String AUDIT_LOGGER = "com.nexus.datalake.dataapi.audit";
@@ -57,7 +59,7 @@ public class CustomerService {
         boolean unmasked = role == ApiKeyRole.SUPPORT_AGENT;
         GoldCache.Served<Loaded> served;
         try {
-            served = this.cache.get(List.of(DATASET), "360|" + customerId,
+            served = this.cache.get(ENDPOINT, List.of(DATASET), "360|" + customerId,
                     () -> new Loaded(this.gold.customer360(customerId).orElseThrow(() -> DataApiException
                             .notFound("CUSTOMER_NOT_FOUND", "No customer " + customerId + " in Customer 360.")),
                             GoldSupport.freshness(this.support.snapshot(DATASET))));

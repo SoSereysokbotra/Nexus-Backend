@@ -43,6 +43,10 @@ nexus:
     stream-stale-after: 15m
     connect:
       url: ${KAFKA_CONNECT_URL:http://kafka-connect:8083}
+    # Stream consumer lag comes from Prometheus (edl_stream_lag_events). Monitoring is optional:
+    # when Prometheus is not running the poller gets no answer and the API reports null lag.
+    prometheus:
+      url: ${PROMETHEUS_URL:http://prometheus:9090}
     meta:
       # platform_extract: SELECT only, sessions read-only by default (§13, 001_platform_meta.sql).
       url: jdbc:postgresql://${PLATFORM_META_DB_HOST:platform-meta-db}:${PLATFORM_META_DB_PORT:5432}/platform_meta
