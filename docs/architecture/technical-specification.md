@@ -1036,7 +1036,7 @@ The table above names the columns; this section says what each one means. These 
 - **Delinquency** answers the latest snapshot day at or before `asOf` (`404 NO_SNAPSHOT` if none). Its totals are the whole day's, whatever the filters.
 - **Claims totals** are recomputed from `gold.claim_outcomes` with the same definitions: rate = approved ÷ decided (4 places), average and linear-interpolated p50/p90 of processing days (2 places), half-up rounding as Spark casts.
 - **Catalogue.** A column's meaning is written once, in `docs/data-dictionary/gold.md`. `scripts/build_dataset_catalogue.py` turns it into the service's `catalogue/gold.json`, and a unit test fails when the two differ.
-- **Streams.** A stream is as healthy as its worst check: the connector (`DOWN` if Kafka Connect does not answer or the connector failed) and the last Bronze commit (`DEGRADED` after 15 minutes without one: idle or stalled). Kafka Connect is read every 30 seconds in the background, never during a request; until the first read, the connector check is `DEGRADED`, "not checked yet". Consumer lag stays null until Prometheus (M6 monitoring).
+- **Streams.** A stream is as healthy as its worst check: the connector (`DOWN` if Kafka Connect does not answer or the connector failed) and the last Bronze commit (`DEGRADED` after 15 minutes without one: idle or stalled). Kafka Connect is read every 30 seconds in the background, never during a request; until the first read, the connector check is `DEGRADED`, "not checked yet". Consumer lag is read from Prometheus (`edl_stream_lag_events`) every 30 seconds in the background, never during a request; it is null while Prometheus or the metric is unavailable.
 - **PII.** Only `support_agent` gets the unmasked `email` in `/360`. It is read on every request, never cached, as the Trino user `data-api-pii`. Every `/360` read, masked or not, goes to the audit logger `com.nexus.datalake.dataapi.audit` with the role, the customer id and whether the email was shown.
 - **Tests.** Unit tests cover the domain rules, the services, the web layer (roles, `Warning`, problems) and every answer's field names against the contract; `DataApiIT` runs the SQL against a real `platform_meta` with Trino unreachable. Domain and service line coverage: 98%. `tests/integration/data_api/test_contract.py` validates the running service's answers, values and formats included, against the contract's schemas.
 - **Measured (2026-12-17, laptop, 9,931 customers):** `/360` p95 **682 ms cold** (each customer's first read, from Trino) and **11 ms warm**, against targets of 2 s and 300 ms. The service used 174 MiB of its 384 MiB limit. With Trino stopped, cached answers were still served, a new question was a `503` and the run history still answered. The API's claims totals for a type with one claim type in a month equalled Spark's `claims_analytics` row in all 31 such cases. With the dashboard connected, every page answered from the service and one number per business page matched Trino to the cent. The platform summary took 1.5 s on the first visit after a fresh start (18.8 s before the warm-up), and with Trino stopped its `503` came in 1 s (8 to 30 s before).
@@ -1228,13 +1228,15 @@ One file per source entity, `contracts/<source>/<entity>.yaml` (`crm/customers`,
 
 | Metric (Prometheus) | Type | Labels | Source |
 |---|---|---|---|
-| `edl_ingest_records_total` | counter | source, entity | Extractors (via Pushgateway) |
-| `edl_ingest_bytes_total` | counter | source, entity | Extractors |
-| `edl_batch_duration_seconds` | histogram | pipeline, stage | Extractors, Spark jobs |
-| `edl_pipeline_last_success_timestamp` | gauge | pipeline | All pipelines; used for freshness alerts |
-| `edl_dq_records_total` | counter | entity, rule_id, outcome | DQ engine |
-| `edl_quarantine_open` | gauge | entity | DQ engine |
-| `edl_stream_event_latency_seconds` | histogram | stream | Streaming job: `ingested_at − source ts_ms` |
+| `edl_ingest_records_last_run` | gauge | source, entity | Extractors and file ingestion (last run, via Pushgateway) |
+| `edl_ingest_bytes_last_run` | gauge | source, entity | Extractors and file ingestion (last run, via Pushgateway) |
+| `edl_batch_duration_seconds` | gauge | pipeline, stage | Extractors, file ingestion, Spark jobs (last run, via Pushgateway) |
+| `edl_pipeline_last_success_timestamp` | gauge | pipeline | All pipelines (via Pushgateway); used for freshness alerts |
+| `edl_dq_records_last_run` | gauge | entity, rule_id, outcome (`passed`, `failed`) | DQ engine (last run, via Pushgateway) |
+| `edl_quarantine_open` | gauge | entity | DQ engine (via Pushgateway) |
+| `edl_stream_event_latency_seconds` | summary | stream | Streaming job: `ingested_at − source ts_ms` of the last micro-batch (p50, p95, count, sum, via Pushgateway) |
+| `edl_stream_lag_events` | gauge | stream | Spark streaming jobs: Kafka source progress `maxOffsetsBehindLatest` (via Pushgateway) |
+| `edl_stream_last_progress_timestamp` | gauge | stream | Spark streaming jobs: time of the last progress report (via Pushgateway) |
 | `kafka_consumergroup_lag` | gauge | topic, group | kafka-exporter |
 | `pg_replication_slots_*` | gauge | slot | postgres_exporter |
 | Spark executor / task failures | — | — | Spark PrometheusServlet |
@@ -1243,8 +1245,10 @@ One file per source entity, `contracts/<source>/<entity>.yaml` (`crm/customers`,
 | `http_server_requests_seconds` | histogram | service, uri, status | Spring Boot services (Micrometer) |
 | `hikaricp_connections_*`, `jvm_memory_*`, `jvm_gc_*` | gauge | service | Spring Boot services |
 | `edl_outbox_events_total` | counter | event_type | `policy-service` |
-| `edl_api_extract_retries_total` | counter | source, reason (`429`, `5xx`, timeout) | Claims extractor |
+| `edl_api_extract_retries_last_run` | gauge | source, reason (`429`, `5xx`, `timeout`, `connection`) | Claims extractor (last run, via Pushgateway) |
 | `edl_data_api_cache_hit_ratio` | gauge | endpoint | `data-api-service` |
+
+Batch jobs push through Pushgateway, which keeps the last value of a group and replaces the whole group on each push. They therefore push last-run gauges (records, bytes, duration, last success time) instead of cumulative counters or histograms; a counter or histogram rebuilt by every short-lived process would reset or add up wrongly. Freshness alerts use `edl_pipeline_last_success_timestamp`, so a failed run lets the age grow instead of looking like success. The Data API reads `edl_stream_lag_events` from Prometheus in the background for `consumerLagEvents`.
 
 ### 12.2 Alerts (Alertmanager)
 
@@ -1300,7 +1304,7 @@ An engineer-facing web UI that reads **only real data** from Prometheus, `platfo
 | Concern | Control |
 |---|---|
 | Secrets | `.env` (git-ignored) plus a committed `.env.example`; no secrets in code, DAGs or compose files. Azure phase: Key Vault and Managed Identity. |
-| Source DB access | Three roles per PostgreSQL source (§15.4.5): `<db>_owner` owns the schema and is used **only by Flyway**; the service connects as `<db>_app` (DML only, no DDL); the data platform uses `<db>_extract` (SELECT only, sessions read-only by default). MongoDB: `claims_app` (readWrite) and `claims_extract` (read), both limited to `claims_db`. The maintenance databases are superuser-only. The Debezium user has `REPLICATION` plus `SELECT` on `payments` (payment DB) and `outbox` (policy DB) only. The generator's legacy import path writes as `<db>_app` / `claims_app`; its read-only commands use the `_extract` roles (§4.6.8). |
+| Source DB access | Three roles per PostgreSQL source (§15.4.5): `<db>_owner` owns the schema and is used **only by Flyway**; the service connects as `<db>_app` (DML only, no DDL); the data platform uses `<db>_extract` (SELECT only, sessions read-only by default). MongoDB: `claims_app` (readWrite) and `claims_extract` (read), both limited to `claims_db`. The maintenance databases are superuser-only. The Debezium user has `REPLICATION` plus `SELECT` on `payments` (payment DB) and `outbox` (policy DB) only. The generator's legacy import path writes as `<db>_app` / `claims_app`; its read-only commands use the `_extract` roles (§4.6.8). The Postgres exporters connect with a read-only `monitor` role (`pg_monitor`, `default_transaction_read_only = on`) created in `policy_db` and `payment_db` only; its passwords are `POLICY_DB_MONITOR_PASSWORD` and `PAYMENT_DB_MONITOR_PASSWORD` in `.env` (optional: without them the exporter reports `pg_up = 0`). |
 | Service APIs | Write endpoints require a `simulator` API key; the Claims extraction API requires a separate `extractor` key with read-only scope. Admin and chaos endpoints are enabled only under the `chaos` profile and require an `admin` key. |
 | Data API | Spring Security API keys → roles `analyst` and `support_agent`, sent as `X-API-Key` or `Authorization: ApiKey` (M6; the draft's `platform` role was dropped, since the dashboard reads with the analyst key). PII access is role-gated and audit-logged (§7.6). Trino uses file-based access control (`infrastructure/trino/rules.json`): the user `data-api` may read Gold, the quarantine counts (not the records) and the stream tables' snapshots; `data-api-pii` may read `silver.customers.customer_id` and `email` only. Trino has no login in this setup, so the rules guard against mistakes, not against someone who can reach the port. |
 | Object storage | One bucket per layer, with **bucket-scoped** permissions per component, following the access matrix in §6.1 (ADR-024). The matrix is defined once in `infrastructure/storage/access-matrix.yaml` and generated into the active backend's format (SeaweedFS `s3.json` identities). Conformance item 8 (§15.4.1) tests every cell. |
@@ -1373,7 +1377,7 @@ Not everything runs at once. Services are grouped into compose profiles.
 | `query` | Trino (single node), `data-api-service` | ~1.9–2.4 GB (measured in M3: Trino ≈ 960 MiB of its 1.5 GiB limit after queries; `data-api-service` has the 384 MiB limit of §15.4.4) |
 | `streaming` | Kafka (KRaft, 1 broker), Kafka Connect + Debezium | ~2.0 GB (measured in M4: Kafka ≈ 298 MiB, Connect ≈ 268 MiB of 768 MiB limits; one streaming job ≈ 684 MiB of 1 GiB) |
 | `orchestration` | Airflow (LocalExecutor) + metadata DB | ~2.0 GB |
-| `monitoring` | Prometheus, Grafana, Alertmanager, exporters | ~0.7 GB |
+| `monitoring` | Prometheus, Grafana, Alertmanager, `postgres-exporter-policy`, `postgres-exporter-payment`, `kafka-exporter`, `statsd-exporter`, `pushgateway` | ~0.7 GB (measured in M6 idle: ≈ 370 MiB; limits total 704 MiB: Prometheus 224, Grafana 288, Alertmanager 64, exporters 24–32 each) |
 
 Typical working sets:
 - M1: `sources` + `apps` + `lake` ≈ 2.9 GB
