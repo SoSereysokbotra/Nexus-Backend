@@ -3,8 +3,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.23, for review |
-| **Date** | 2026-12-17 |
+| **Status** | Draft v0.24, for review |
+| **Date** | 2026-12-19 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
 | **Changes in v0.4** | **Decisions approved:** Q1: MinIO by default, SeaweedFS as fallback, S3 API only (ADR-002 **Accepted**). Q3: CDC Bronze tables are append-only Apache Iceberg (ADR-003 **Accepted**, amended). Q13: Java 21 LTS with Maven (ADR-023 **Accepted**). New §15.4 configuration plans covering storage, Spark/Iceberg and the Maven build. ADR files created in `docs/decisions/`. Q14 (bucket layout) raised by the storage decision. |
@@ -27,6 +27,7 @@
 | **Changes in v0.21** | **M6 starts.** The management dashboard is built first, on sample data, in its own repository, `Nexus-Data-Platform-Frontend` (§12.5). Its Data API contract becomes the original, as `contracts/data-api/data-api-v1.yaml` (§7.6). Q8 decided: alerts show in Alertmanager's UI first; a chat webhook is optional. Q5 and Q6 decided: no policy CDC and no SCD2 in M6. The NiFi comparison ADR of M6 was delivered in M5 (ADR-026). |
 | **Changes in v0.22** | **Data API as built (M6, step 1).** `data-api-service` serves the eleven endpoints of `contracts/data-api/data-api-v1.yaml` (now 1.1.0: optional `email`, `policyType` and `supersededBy`; `ClaimType` becomes an open code, as the Claims service defines it, because real claims use types the draft list did not have); §7.6 "As built" records how. Roles are `analyst` and `support_agent`; the draft's `platform` role is dropped, because the dashboard reads with the analyst key (§13). Every Gold publish, blocked or failed run is recorded in `platform_meta.gold_publishes` (§7.4). New Gold dataset `gold.claim_outcomes`, one row per claim, so the API can total claims correctly across `claims_analytics` rows; `gold.payment_delinquency` gains a last column, `policy_type` (§7.4). Trino gets file-based access control with two users for the API (§13). |
 | **Changes in v0.23** | **The dashboard reads the real Data API.** Every page was checked against Trino; the numbers match to the cent. Three fixes came out of it (§7.6): Kafka Connect is read in the background, never in a request; a query to a stopped Trino gives up after 4 s instead of 30, and the service's DNS rejects a stopped service's name in 1 s instead of 7; the service warms Trino whenever it becomes available, so the dashboard's first visit stays under its 8-second limit. |
+| **Changes in v0.24** | **Alerts as built (M6, step 2).** Prometheus loads the rules from `infrastructure/monitoring/prometheus/rules/edl-alerts.yml`; all rules are unit-tested with `promtool test rules`. Thresholds as built: `SourceServiceDown` 5 min (not 2 min; startup on the 6 GiB laptop can take longer); `PipelineStale` by schedule class (hourly 2 h, external 30 min, daily 48 h) only while Airflow's heartbeat counter moves; `ConsumerLagHigh` from `edl_stream_lag_events` (Spark streams have no Kafka consumer group); `StreamingStalled` guarded by Kafka up; `DQErrorRateHigh` uses the new `severity` label on `edl_dq_records_last_run`; new `DataApiDown` alert (down now, up within 12 h). §12.2 lists the gaps that have no metric yet: `StorageHigh`, `OrphansAging`, `DataApiLatencyHigh` (no histogram buckets) and readiness-down detection. |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -1232,7 +1233,7 @@ One file per source entity, `contracts/<source>/<entity>.yaml` (`crm/customers`,
 | `edl_ingest_bytes_last_run` | gauge | source, entity | Extractors and file ingestion (last run, via Pushgateway) |
 | `edl_batch_duration_seconds` | gauge | pipeline, stage | Extractors, file ingestion, Spark jobs (last run, via Pushgateway) |
 | `edl_pipeline_last_success_timestamp` | gauge | pipeline | All pipelines (via Pushgateway); used for freshness alerts |
-| `edl_dq_records_last_run` | gauge | entity, rule_id, outcome (`passed`, `failed`) | DQ engine (last run, via Pushgateway) |
+| `edl_dq_records_last_run` | gauge | entity, rule_id, outcome (`passed`, `failed`), severity (`error`, `warn`) | DQ engine (last run, via Pushgateway) |
 | `edl_quarantine_open` | gauge | entity | DQ engine (via Pushgateway) |
 | `edl_stream_event_latency_seconds` | summary | stream | Streaming job: `ingested_at − source ts_ms` of the last micro-batch (p50, p95, count, sum, via Pushgateway) |
 | `edl_stream_lag_events` | gauge | stream | Spark streaming jobs: Kafka source progress `maxOffsetsBehindLatest` (via Pushgateway) |
@@ -1242,7 +1243,7 @@ One file per source entity, `contracts/<source>/<entity>.yaml` (`crm/customers`,
 | Spark executor / task failures | — | — | Spark PrometheusServlet |
 | Airflow DAG and task metrics | — | — | Airflow StatsD → statsd-exporter |
 | Object storage capacity | gauge | bucket | Storage metrics endpoint |
-| `http_server_requests_seconds` | histogram | service, uri, status | Spring Boot services (Micrometer) |
+| `http_server_requests_seconds` | timer (`_count`, `_sum`, `_max`) | service, uri, status | Spring Boot services (Micrometer; no histogram buckets by default) |
 | `hikaricp_connections_*`, `jvm_memory_*`, `jvm_gc_*` | gauge | service | Spring Boot services |
 | `edl_outbox_events_total` | counter | event_type | `policy-service` |
 | `edl_api_extract_retries_last_run` | gauge | source, reason (`429`, `5xx`, `timeout`, `connection`) | Claims extractor (last run, via Pushgateway) |
@@ -1252,22 +1253,28 @@ Batch jobs push through Pushgateway, which keeps the last value of a group and r
 
 ### 12.2 Alerts (Alertmanager)
 
-| Alert | Condition | Severity |
-|---|---|---|
-| PipelineStale | `time() − edl_pipeline_last_success_timestamp > 2 × schedule` | critical |
-| ConsumerLagHigh | `kafka_consumergroup_lag > 10000` for 5 min | warning |
-| StreamingStalled | No streaming progress for 5 min | critical |
-| ReplicationSlotWALHigh | Retained WAL > 1 GB | critical |
-| DQErrorRateHigh | Error-severity rejection rate > 5% for a batch | critical |
-| OrphansAging | Orphans older than 24 h > 0 | warning |
-| PipelineSlow | Duration > 2 × 7-day median | warning |
-| StorageHigh | Usage > 80% | warning |
-| SourceServiceDown | A business service's Actuator readiness is down for 2 min | critical |
-| ServiceErrorRateHigh | 5xx rate > 5% for 5 min | warning |
-| DataApiLatencyHigh | `/v1/customers/{id}/360` p95 > 2 s for 10 min | warning |
-| JvmMemoryHigh | Heap usage > 90% for 10 min | warning |
+Rules live in `infrastructure/monitoring/prometheus/rules/edl-alerts.yml`; tests in `infrastructure/monitoring/prometheus/tests/edl-alerts.test.yml` (`promtool test rules`). Alertmanager's default receiver is a null receiver: alerts show in its UI only (a chat webhook is optional, Q8).
 
-Alert delivery in dev: Grafana / Alertmanager UI plus a webhook (a Discord, Slack or Telegram channel, see Q8).
+| Alert | Condition (as built) | Severity |
+|---|---|---|
+| `PipelineStale` | `time() − edl_pipeline_last_success_timestamp > 2 × schedule`, by class: `extract.*` and `silver.*` 2 h, `external.*` 30 min, `gold.*` and `maintenance.*` 48 h; `stream.*` excluded. Guard: `increase(airflow_scheduler_heartbeat[5m]) > 0` (the counter must move; statsd-exporter keeps old values) | critical |
+| `ConsumerLagHigh` | `edl_stream_lag_events > 10000` for 5 min, guarded by `time() − edl_stream_last_progress_timestamp < 300`. Spark streams set no Kafka consumer group, so `kafka_consumergroup_lag` has no series for them | warning |
+| `StreamingStalled` | `time() − edl_stream_last_progress_timestamp > 300` for 5 min, guarded by `kafka_brokers > 0` (Kafka up = `streaming` profile on) | critical |
+| `ReplicationSlotWALHigh` | `pg_replication_slots_pg_wal_lsn_diff > 1e9` for 5 min | critical |
+| `DQErrorRateHigh` | error-severity rejection rate per entity > 5% in the last pushed batch (`edl_dq_records_last_run` with the new `severity` label), guarded by `push_time_seconds{job="edl_dq"}` under 2 h | critical |
+| `PipelineSlow` | `edl_batch_duration_seconds > 2 × quantile_over_time(0.5, ... [7d])` (`stage!="stream"`), silent until the series existed 7 days ago. Time-weighted approximation: the Pushgateway gauge holds the last value between runs | warning |
+| `SourceServiceDown` | `up{job="spring-boot"} == 0` for 5 min while a sibling in `apps` (`customer`, `policy`, `payment`, `claims`) is up. 5 min, not 2 min: startup on the 6 GiB laptop can take longer | critical |
+| `DataApiDown` | `up{service="data-api-service"} == 0` for 5 min while `max_over_time(up[12h]) == 1`: "down; it was up within the last 12 h". Its own alert, because `data-api-service` has no sibling in `query` | critical |
+| `ServiceErrorRateHigh` | 5xx share of `http_server_requests_seconds_count` > 5% for 5 min per service, while the service is up and has traffic | warning |
+| `JvmMemoryHigh` | `jvm_memory_used_bytes / jvm_memory_max_bytes` (area heap) > 90% for 10 min per service | warning |
+
+**Gaps (no rule yet; no real metric):**
+- `StorageHigh` — no object-storage capacity metric (SeaweedFS `/metrics` is not scraped). Smallest fix: scrape it, or push a bucket-size gauge from maintenance.
+- `OrphansAging` — no orphan-age metric. Smallest fix: push `edl_orphans_older_than_24h{entity}` from the Silver loader and stream jobs.
+- `DataApiLatencyHigh` — `http_server_requests_seconds_bucket` does not exist: Micrometer exports count, sum and max only. Smallest fix: enable `percentiles-histogram` (or SLO buckets) for `http.server.requests` in `data-api-service` and rebuild its image.
+- Readiness down while running — Prometheus scrapes only `up`; a running service that reports readiness DOWN is not detected. Smallest fix: a Micrometer gauge from `ApplicationAvailability` in `services/common`.
+
+Alert delivery in dev: Grafana / Alertmanager UI (null receiver). A chat webhook is optional (Q8).
 
 ### 12.3 Logging
 Structured JSON logs carrying `pipeline`, `batch_id`, `entity` and `run_id` on every line, so a batch can be traced end to end.
