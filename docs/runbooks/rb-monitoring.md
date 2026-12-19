@@ -71,9 +71,15 @@ The monitoring profile does not start databases, Kafka or Airflow. Targets for p
 that are off show as down in Prometheus; this is expected on this laptop (see "Check
 targets").
 
-If you change `GRAFANA_ADMIN_PASSWORD` in `.env` after Grafana's first start, the stored
-admin password does not change. Change it in the Grafana UI, or remove the `edl_grafana-data`
-volume (see "Reset") and start Grafana again.
+Grafana reads `GRAFANA_ADMIN_PASSWORD` only when its volume (`edl_grafana-data`) is first
+created. If you change it in `.env` later, the stored admin password does not change. Reset it
+in the running container:
+
+```bash
+docker compose --profile monitoring exec -T grafana sh -c 'grafana cli admin reset-admin-password "$GF_SECURITY_ADMIN_PASSWORD"'
+```
+
+Or remove the `edl_grafana-data` volume (see "Reset") and start Grafana again.
 
 ## Check targets
 
