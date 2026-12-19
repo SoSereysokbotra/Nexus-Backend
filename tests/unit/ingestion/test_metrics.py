@@ -109,6 +109,39 @@ def test_a_failed_push_skips_later_pushes_and_logs_once(monkeypatch, caplog):
     assert len(calls) == 2
 
 
+def test_record_dq_labels_each_rule_with_its_severity(monkeypatch):
+    pushes: list[tuple[str, list[metrics.Sample], dict[str, str] | None]] = []
+
+    def fake_push(job, samples, *, grouping=None, base_url=None):
+        pushes.append((job, list(samples), dict(grouping or {})))
+        return True
+
+    monkeypatch.setattr(metrics, "push", fake_push)
+    metrics.record_dq(
+        entity="customers",
+        counts=[("CUS-001", 9, 1), ("CUS-004", 8, 2), ("UNLISTED", 3, 0)],
+        quarantine_open=4,
+        severities={"CUS-001": "error", "CUS-004": "warn"},
+    )
+    assert len(pushes) == 1
+    job, samples, grouping = pushes[0]
+    assert (job, grouping) == (metrics.DQ_JOB, {"entity": "customers"})
+    labelled = [
+        (s.labels["rule_id"], s.labels["outcome"], s.labels["severity"])
+        for s in samples
+        if s.name == "edl_dq_records_last_run"
+    ]
+    assert labelled == [
+        ("CUS-001", "passed", "error"),
+        ("CUS-001", "failed", "error"),
+        ("CUS-004", "passed", "warn"),
+        ("CUS-004", "failed", "warn"),
+        ("UNLISTED", "passed", "warn"),
+        ("UNLISTED", "failed", "warn"),
+    ]
+    assert any(s.name == "edl_quarantine_open" and s.value == 4 for s in samples)
+
+
 def test_a_successful_push_clears_the_failure_skip(monkeypatch):
     monkeypatch.setenv(metrics.PUSHGATEWAY_URL_ENV, "http://pushgateway:9091")
     now = [1000.0]

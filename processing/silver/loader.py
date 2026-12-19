@@ -155,6 +155,7 @@ def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, ful
             entity=spec.entity,
             counts=counts,
             quarantine_open=engine.quarantine_open_count(spark, spec.quarantine_table),
+            severities={rule.id: rule.severity for rule in rules},
         )
         metrics.record_pipeline(pipeline, round(time.monotonic() - began, 3), stage="silver")
         return summary

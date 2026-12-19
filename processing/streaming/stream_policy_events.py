@@ -339,6 +339,7 @@ def process_batch(
             entity=contract.source_entity,
             counts=counts,
             quarantine_open=engine.quarantine_open_count(spark, quarantine_table),
+            rules=rules,
         )
         return metrics
     finally:

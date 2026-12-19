@@ -393,13 +393,19 @@ def publish_batch_metrics(
     entity: str,
     counts: list[tuple[str, int, int]],
     quarantine_open: int,
+    rules: Sequence[dq_rules.Rule],
 ) -> None:
     """Best-effort Pushgateway metrics for one processed micro-batch (spec §12.1)."""
     from ingestion import metrics
 
     if latency:
         metrics.record_stream_latency(stream_name, latency)
-    metrics.record_dq(entity=entity, counts=counts, quarantine_open=quarantine_open)
+    metrics.record_dq(
+        entity=entity,
+        counts=counts,
+        quarantine_open=quarantine_open,
+        severities={rule.id: rule.severity for rule in rules},
+    )
 
 
 def add_progress_listener(spark: SparkSession, stream_name: str) -> None:

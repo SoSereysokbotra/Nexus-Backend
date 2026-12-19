@@ -175,12 +175,26 @@ def record_extraction(
     record_pipeline(pipeline, duration_s, stage="extract", success=success)
 
 
-def record_dq(*, entity: str, counts: Sequence[tuple[str, int, int]], quarantine_open: int | None = None) -> None:
-    """Last-run DQ rule counts and OPEN quarantine rows for one entity (job ``edl_dq``)."""
+def record_dq(
+    *,
+    entity: str,
+    counts: Sequence[tuple[str, int, int]],
+    quarantine_open: int | None = None,
+    severities: Mapping[str, str] | None = None,
+) -> None:
+    """Last-run DQ rule counts and OPEN quarantine rows for one entity (job ``edl_dq``).
+
+    ``severities`` maps a rule id to its severity (``error`` or ``warn``); a rule with no
+    entry is reported as ``warn``, as the DQ gate does. The label lets alerts count error
+    rules only without hard-coded rule ids.
+    """
+    severity_by_rule = severities or {}
     samples: list[Sample] = []
     for rule_id, passed, failed in counts:
-        samples.append(Sample("edl_dq_records_last_run", passed, {"rule_id": rule_id, "outcome": "passed"}))
-        samples.append(Sample("edl_dq_records_last_run", failed, {"rule_id": rule_id, "outcome": "failed"}))
+        severity = severity_by_rule.get(rule_id, "warn")
+        labels = {"rule_id": rule_id, "outcome": "passed", "severity": severity}
+        samples.append(Sample("edl_dq_records_last_run", passed, labels))
+        samples.append(Sample("edl_dq_records_last_run", failed, {**labels, "outcome": "failed"}))
     if quarantine_open is not None:
         samples.append(Sample("edl_quarantine_open", quarantine_open))
     push(DQ_JOB, samples, grouping={"entity": entity})
