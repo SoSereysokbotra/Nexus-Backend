@@ -46,7 +46,10 @@ x-spark-streaming-job: &spark-streaming-job
     - spark-events:/tmp/spark-events
   # Docker DNS takes 7 s to reject a stopped service name (pushgateway); fail fast instead.
   dns_opt: ["timeout:1", "attempts:1"]
-  mem_limit: 1024m
+  # Measured M6: 686 MiB idle (Java 567 + Python 152), 957-990 MiB after a micro-batch
+  # (the Spark driver heap grows to its 768m; monitoring on or off is the same). The old
+  # 1024m limit left under 70 MiB of headroom. 1280m leaves about 290 MiB.
+  mem_limit: 1280m
   restart: unless-stopped
 
 services:

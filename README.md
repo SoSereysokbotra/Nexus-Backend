@@ -103,7 +103,7 @@ uv run python -m ingestion.external external.country_region
 ```
 
 To run the streams (M4), start Kafka, Connect and the Spark stack, configure the CDC roles and
-connectors, then start one streaming job at a time (each takes about 675 MiB):
+connectors, then start one streaming job at a time (each takes about 685 MiB idle and about 960–990 MiB after a micro-batch, within its 1280 MiB limit):
 
 ```bash
 docker compose --profile lake --profile sources --profile apps --profile catalog --profile streaming up -d --wait
