@@ -127,6 +127,10 @@ The Postgres exporters use a read-only `monitor` role. Fresh database volumes ge
 `uv run python scripts/init_monitoring_roles.py`. Without these passwords the exporters still
 start and report `pg_up = 0`. See [rb-monitoring.md](docs/runbooks/rb-monitoring.md).
 
+Seven dashboards (folder **EDL**) show platform, ingestion, streaming/CDC, data quality, Spark jobs,
+infrastructure and applications. Check their JSON and all panel queries with
+`uv run python scripts/check_dashboards.py` while the monitoring profile is up.
+
 Batch jobs and streams push their last-run metrics to Pushgateway from inside the Docker network
 (Airflow, Spark and streaming containers set `PUSHGATEWAY_URL`). Host-side `uv run` jobs run without
 it and skip the push. Pushing is best-effort: when the monitoring profile is off, jobs still run.
@@ -142,6 +146,7 @@ To stop everything, run `docker compose --profile lake --profile apps down`. Add
 | Only the S3 API outside `infrastructure/` | `uv run python scripts/check_storage_portability.py` | nothing running |
 | Java build, unit and Testcontainers tests, coverage | `cd services && ./mvnw -B -ntp verify` (`mvnw.cmd` in PowerShell) | Docker |
 | Services' API matches `contracts/` | `uv run python scripts/check_openapi_contracts.py` | the `verify` above |
+| Grafana dashboards: JSON, datasource and every PromQL query | `uv run python scripts/check_dashboards.py` | the `monitoring` profile |
 | Python integration tests: object-store conformance, roles, generator, extractors | `uv run pytest -m integration` | the quick start, steps 1–6 |
 | M4 streaming checks (duplicates, order, replay, DLQ, quarantine, compaction, cutover, batch equivalence) | `uv run pytest -m integration tests/integration/streaming` | the lake, sources, apps, catalog and streaming profiles; Spark container |
 

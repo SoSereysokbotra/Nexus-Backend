@@ -99,6 +99,84 @@ Expected down targets when the related profile is off:
 - `postgres-exporter` targets stay up, but `pg_up` is 0 while the source databases are off, or
   when the optional monitor password is not set in `.env`.
 
+## Dashboards
+
+The seven dashboards from spec §12.4 are JSON files in
+`infrastructure/monitoring/grafana/dashboards/`. Grafana loads them from the read-only mount
+into folder **EDL** (provisioning config: `infrastructure/monitoring/grafana/provisioning/dashboards/dashboards.yml`).
+They use the provisioned Prometheus datasource, uid `prometheus`. UI edits are not saved: edit
+the JSON files; Grafana reloads them every 30 s. Open `http://127.0.0.1:3001` with `admin` and
+`GRAFANA_ADMIN_PASSWORD`.
+
+| File | Dashboard | What it shows |
+|---|---|---|
+| `01-platform-overview.json` | Platform overview | Firing alerts (`ALERTS{alertstate="firing"}`), up / total targets by job, pipeline freshness age, last batch duration, stream lag / average event latency / events in last batch (active streams only), DQ error rejection rate |
+| `02-ingestion.json` | Ingestion | Records and bytes of the last run, extract duration, API retries by reason, extractor freshness and Pushgateway push ages |
+| `03-streaming-cdc.json` | Streaming / CDC | Stream lag, average event latency, events in last batch (active streams only), unguarded last-progress age, stream pipeline freshness, Kafka consumer group lag, brokers, partitions and under-replicated partitions, replication slot WAL retained |
+| `04-data-quality.json` | Data quality | Error-severity rejection rate (same formula and 2 h guard as `DQErrorRateHigh`, 5% threshold), warn-severity rate, failed rule counts, open quarantine rows, DQ push age |
+| `05-spark-jobs.json` | Spark jobs | One last-batch-duration panel for all stages, last success age, push age, slow pipelines (same formula as `PipelineSlow`), jobs reporting by stage |
+| `06-infrastructure.json` | Infrastructure | Postgres database size, locks, exporter up / scrape error / scrape duration, Airflow heartbeat, Kafka brokers / partitions / under-replicated, Prometheus memory and TSDB |
+| `07-applications.json` | Applications | Services up, request rate, average latency (sum / count), max latency, 5xx share, JVM heap ratio, GC pause average, HikariCP connections, process CPU |
+
+Template variables: `$pipeline`, `$entity`, `$stream` and `$service` (multi-select, default All,
+values from the metrics themselves).
+
+How to read them:
+
+- **Off profiles.** The top note says when a profile is often off. Panels show a message such as
+  "No data: the streaming profile is off" or "No data: no extractor has pushed since Pushgateway
+  started", not a broken view. Targets for off profiles show as down in "Targets by job".
+- **Old Pushgateway values.** Pushgateway keeps the last value after a job or stream stops. Age
+  panels (`time() - edl_pipeline_last_success_timestamp` and `time() - push_time_seconds`) are
+  never hidden. Stream lag, average latency and events in last batch are shown only while
+  `time() - edl_stream_last_progress_timestamp < 300`; the last-progress-age panel is not hidden,
+  so a stopped stream is still visible. In a time range, the latency line only has points from
+  when progress was recent.
+- **Latency is an average, not p95.** Micrometer exports count, sum and max only (no histogram
+  buckets), so the Applications latency panels show average (`sum / count`) and max. Stream
+  average latency uses `sum / count` of the pushed summary.
+- **DQ panel matches the alert.** The error rejection rate panel uses the same error-severity
+  ratio and `push_time_seconds{job="edl_dq"} < 7200` guard as `DQErrorRateHigh`; the 5% alert
+  threshold turns the value red. The 5xx share and heap panels use the same formulas as
+  `ServiceErrorRateHigh` and `JvmMemoryHigh`.
+
+Check all dashboard files and their queries against Prometheus:
+
+```bash
+uv run python scripts/check_dashboards.py
+uv run python scripts/check_dashboards.py --prometheus-url http://127.0.0.1:9090
+```
+
+The script checks that the seven files exist, that the JSON is valid, that every panel uses the
+`prometheus` datasource, and runs every panel PromQL expression through `/api/v1/query`
+(template variables are replaced with `.*`). It exits 1 on a JSON, datasource, file or query
+error. Queries that return no data are **listed but not errors**: Pushgateway is empty after a
+restart, Airflow is off, and the `PipelineSlow` panel stays empty until 7 days of history exist.
+Use the list to spot a typo in a metric name. To check panels with real-looking data while the
+monitoring profile is up, push a few test groups to Pushgateway from inside the Docker network
+with the exact metric names and labels from `ingestion/metrics.py`, check the dashboards, then
+remove the groups with `DELETE http://pushgateway:9091/metrics/job/<job>/<label>/<value>` (or
+restart Pushgateway). Do not leave test groups behind: alerts like `StreamingStalled` read the
+pushed timestamps.
+
+Known gaps (not fixed in M6):
+
+- **No container CPU or memory panels.** There is no cAdvisor or node-exporter scrape target;
+  adding one would be a new container with extra memory cost on the 6 GiB laptop, so it is not
+  part of M6. Prometheus memory comes from its own process metrics.
+- **No p95 latency.** Micrometer has no histogram buckets. Smallest fix: enable
+  `management.metrics.distribution.percentiles-histogram.http.server.requests=true` in the
+  services and rebuild their images.
+- **No Spark executor or task metrics.** There is no Spark scrape target; only the pushed
+  last-run durations, last-success timestamps and DQ counts are shown.
+- **No Airflow DAG or task panels.** Only `airflow_scheduler_heartbeat` is available and
+  verified; DAG and task metrics need the orchestration profile on, which is not started for
+  dashboard checks.
+- **No object-storage capacity or orphan-age panels.** These metrics do not exist yet (same gaps
+  as spec §12.2 `StorageHigh` and `OrphansAging`).
+- **No readiness-DOWN panel.** Prometheus scrapes only `up` (target reachable), not Actuator
+  readiness.
+
 ## Alerts
 
 The alert rules are in `infrastructure/monitoring/prometheus/rules/edl-alerts.yml`, mounted
