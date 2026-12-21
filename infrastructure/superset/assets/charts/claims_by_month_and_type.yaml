@@ -1,0 +1,33 @@
+cache_timeout: null
+certification_details: null
+certified_by: null
+dataset_uuid: e6c0c301-d422-4452-95ce-6bd6e30076ed
+description: Claims, claimed amount and approved amount by filing month and claim type.
+params:
+  adhoc_filters: []
+  all_columns: []
+  annotation_layers: []
+  color_pn: true
+  extra_form_data: {}
+  groupby:
+  - filed_month
+  - claim_type
+  metrics:
+  - total_claims
+  - total_claimed_amount
+  - total_approved_amount
+  order_by_cols: []
+  order_desc: true
+  percent_metrics: []
+  query_mode: aggregate
+  row_limit: 1000
+  show_cell_bars: true
+  table_timestamp_format: smart_date
+  time_grain_sqla: P1M
+  time_range: No filter
+  viz_type: table
+query_context: null
+slice_name: Claims by month and type
+uuid: 053b6ea5-9047-490b-9970-b1c645926a6c
+version: 1.0.0
+viz_type: table

@@ -1,0 +1,46 @@
+cache_timeout: null
+certification_details: null
+certified_by: null
+dataset_uuid: f42eca34-49a9-4fdf-86b9-6df00db35dd2
+description: Net revenue per month across all policy types.
+params:
+  adhoc_filters: []
+  annotation_layers: []
+  color_scheme: supersetColors
+  extra_form_data: {}
+  groupby: []
+  legendOrientation: top
+  legendType: scroll
+  markerSize: 6
+  metrics:
+  - total_net_revenue
+  only_total: true
+  opacity: 0.2
+  order_desc: true
+  rich_tooltip: true
+  row_limit: 10000
+  seriesType: echarts_timeseries_line
+  show_legend: false
+  sort_series_type: sum
+  time_grain_sqla: P1M
+  tooltipTimeFormat: smart_date
+  truncateXAxis: true
+  truncate_metric: true
+  viz_type: echarts_timeseries_line
+  x_axis: revenue_month
+  x_axis_sort_asc: true
+  x_axis_sort_series: name
+  x_axis_sort_series_ascending: true
+  x_axis_time_format: smart_date
+  x_axis_title_margin: 15
+  y_axis_bounds:
+  - null
+  - null
+  y_axis_format: $,.2f
+  y_axis_title_margin: 15
+  y_axis_title_position: Left
+query_context: null
+slice_name: Net revenue by month
+uuid: 40aec023-f1ff-4fcb-9b47-59191b0a260e
+version: 1.0.0
+viz_type: echarts_timeseries_line

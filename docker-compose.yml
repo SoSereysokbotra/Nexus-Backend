@@ -17,3 +17,4 @@ include:
   - infrastructure/compose/streaming.yml
   - infrastructure/compose/orchestration.yml
   - infrastructure/compose/monitoring.yml
+  - infrastructure/compose/bi.yml

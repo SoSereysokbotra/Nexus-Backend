@@ -1,0 +1,156 @@
+certification_details: null
+certified_by: null
+css: null
+dashboard_title: 'Nexus Gold: Revenue and Claims'
+description: Revenue and claims from the Gold datasets monthly_revenue_v2 and claims_analytics.
+metadata:
+  chart_configuration: {}
+  color_scheme: ''
+  color_scheme_domain: []
+  cross_filters_enabled: false
+  default_filters: '{}'
+  expanded_slices: {}
+  global_chart_configuration: {}
+  label_colors: {}
+  map_label_colors: {}
+  native_filter_configuration: []
+  refresh_frequency: 0
+  shared_label_colors: []
+  timed_refresh_immune_slices: []
+position:
+  CHART-claims-by-month:
+    children: []
+    id: CHART-claims-by-month
+    meta:
+      chartId: 4
+      height: 50
+      sliceName: Claims by month
+      uuid: 06914b14-f3e3-4c2b-adc3-2304c7d311e7
+      width: 12
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-claims-by-month
+    type: CHART
+  CHART-claims-by-month-and-type:
+    children: []
+    id: CHART-claims-by-month-and-type
+    meta:
+      chartId: 5
+      height: 50
+      sliceName: Claims by month and type
+      uuid: 053b6ea5-9047-490b-9970-b1c645926a6c
+      width: 12
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-claims-table
+    type: CHART
+  CHART-net-revenue-by-month:
+    children: []
+    id: CHART-net-revenue-by-month
+    meta:
+      chartId: 2
+      height: 50
+      sliceName: Net revenue by month
+      uuid: 40aec023-f1ff-4fcb-9b47-59191b0a260e
+      width: 12
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-net-revenue
+    type: CHART
+  CHART-total-claims:
+    children: []
+    id: CHART-total-claims
+    meta:
+      chartId: 3
+      height: 50
+      sliceName: Total claims
+      uuid: 5ff17a9a-77d9-456b-8e4d-6125930ec133
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-totals
+    type: CHART
+  CHART-total-net-revenue:
+    children: []
+    id: CHART-total-net-revenue
+    meta:
+      chartId: 1
+      height: 50
+      sliceName: Total net revenue
+      uuid: 889956fb-9d0d-466c-a5d3-8bd10c1d1847
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-totals
+    type: CHART
+  DASHBOARD_VERSION_KEY: v2
+  GRID_ID:
+    children:
+    - ROW-totals
+    - ROW-net-revenue
+    - ROW-claims-by-month
+    - ROW-claims-table
+    id: GRID_ID
+    parents:
+    - ROOT_ID
+    type: GRID
+  HEADER_ID:
+    id: HEADER_ID
+    meta:
+      text: 'Nexus Gold: Revenue and Claims'
+    type: HEADER
+  ROOT_ID:
+    children:
+    - GRID_ID
+    id: ROOT_ID
+    type: ROOT
+  ROW-claims-by-month:
+    children:
+    - CHART-claims-by-month
+    id: ROW-claims-by-month
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-claims-table:
+    children:
+    - CHART-claims-by-month-and-type
+    id: ROW-claims-table
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-net-revenue:
+    children:
+    - CHART-net-revenue-by-month
+    id: ROW-net-revenue
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-totals:
+    children:
+    - CHART-total-net-revenue
+    - CHART-total-claims
+    id: ROW-totals
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+published: true
+slug: nexus-gold-revenue-claims
+uuid: cd65b1c0-29d6-4b5f-9115-0307f438a4b5
+version: 1.0.0

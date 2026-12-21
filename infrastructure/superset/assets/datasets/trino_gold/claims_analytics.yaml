@@ -1,0 +1,172 @@
+table_name: claims_analytics
+main_dttm_col: filed_month
+description: Claims by filing month, policy type and claim type (Gold dataset).
+default_endpoint: null
+offset: 0
+cache_timeout: null
+schema: gold
+catalog: null
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+uuid: e6c0c301-d422-4452-95ce-6bd6e30076ed
+metrics:
+- metric_name: total_claims
+  verbose_name: Total claims
+  metric_type: sum
+  expression: SUM(claim_count)
+  description: Number of claims filed.
+  d3format: ',.0f'
+  extra: null
+  warning_text: null
+- metric_name: total_claimed_amount
+  verbose_name: Total claimed amount
+  metric_type: sum
+  expression: SUM(total_claimed)
+  description: Sum of claim amounts.
+  d3format: $,.2f
+  extra: null
+  warning_text: null
+- metric_name: total_approved_amount
+  verbose_name: Total approved amount
+  metric_type: sum
+  expression: SUM(total_approved)
+  description: Sum of approved claim amounts.
+  d3format: $,.2f
+  extra: null
+  warning_text: null
+- metric_name: open_claims_total
+  verbose_name: Open claims
+  metric_type: sum
+  expression: SUM(open_claims)
+  description: Claims not closed yet.
+  d3format: ',.0f'
+  extra: null
+  warning_text: null
+columns:
+- column_name: filed_month
+  verbose_name: Filing month
+  description: UTC month of the claim filing, as the first day of the month.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: true
+  python_date_format: null
+  type: date
+- column_name: policy_type
+  verbose_name: Policy type
+  description: Policy type of the claim's policy.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: string
+- column_name: claim_type
+  verbose_name: Claim type
+  description: Type of the claim.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: string
+- column_name: claim_count
+  verbose_name: Claim count
+  description: Number of claims in the group.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: bigint
+- column_name: total_claimed
+  verbose_name: Total claimed
+  description: Sum of claim amounts in the group.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: decimal(18,2)
+- column_name: total_approved
+  verbose_name: Total approved
+  description: Sum of approved claim amounts in the group.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: decimal(18,2)
+- column_name: approval_rate
+  verbose_name: Approval rate
+  description: Approved claims divided by decided claims.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: decimal(10,4)
+- column_name: avg_processing_days
+  verbose_name: Average processing days
+  description: Average days between filing and closing.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: decimal(10,2)
+- column_name: p50_processing_days
+  verbose_name: P50 processing days
+  description: Median days between filing and closing.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: decimal(10,2)
+- column_name: p90_processing_days
+  verbose_name: P90 processing days
+  description: 90th percentile days between filing and closing.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: decimal(10,2)
+- column_name: open_claims
+  verbose_name: Open claims
+  description: Claims not closed yet in the group.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: bigint
+version: 1.0.0
+database_uuid: 0b844600-1e66-4f18-90c8-395cf322d202

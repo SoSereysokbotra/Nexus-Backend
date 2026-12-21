@@ -1,0 +1,100 @@
+# BI: Apache Superset on Gold (M6, spec §15.2), in the `bi` profile.
+# Included by the root docker-compose.yml.
+#
+# Start it with only the lake, catalog and query profiles:
+#     docker compose --profile lake --profile catalog --profile query --profile bi up -d --build --wait
+#
+# Host port 127.0.0.1:${SUPERSET_HOST_PORT:-8088} only. Login is `admin` with
+# SUPERSET_ADMIN_PASSWORD, or the read-only `analyst` with SUPERSET_ANALYST_PASSWORD.
+# Superset reads Gold only through Trino user `superset` (infrastructure/trino/rules.json).
+# No Redis and no Celery: async queries, alerts/reports and thumbnails are off.
+# Superset example data is never loaded.
+#
+# Required .env values (compose uses empty defaults so the other profiles keep working;
+# Superset and superset-init refuse to start cleanly when they are missing):
+#   SUPERSET_DB_PASSWORD, SUPERSET_SECRET_KEY, SUPERSET_ADMIN_PASSWORD,
+#   SUPERSET_ANALYST_PASSWORD. Optional host port: SUPERSET_HOST_PORT (default 8088).
+
+x-superset-env: &superset-env
+  SUPERSET_CONFIG_PATH: /opt/superset/superset_config.py
+  SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-}
+  SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD:-}
+  # Scarf pixel opt-out switch (frontend build-time value; the CSP also removes Scarf).
+  SCARF_ANALYTICS: "false"
+
+services:
+  superset-db:
+    # Pinned by tag AND digest; record changes in infrastructure/VERSIONS.md.
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    profiles: ["bi"]
+    environment:
+      POSTGRES_USER: superset
+      POSTGRES_PASSWORD: ${SUPERSET_DB_PASSWORD:-}
+      POSTGRES_DB: superset
+    volumes:
+      - superset-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U superset -d superset"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    mem_limit: 256m
+    restart: unless-stopped
+
+  superset-init:
+    # One-shot: migrate, create roles, users, the Gold connection and the example dashboard.
+    build:
+      context: ../docker/superset
+    image: edl/superset:dev
+    profiles: ["bi"]
+    command: ["/bin/bash", "/opt/superset/init.sh"]
+    environment:
+      <<: *superset-env
+      # Only the init step needs these; the web process does not.
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-}
+      SUPERSET_ANALYST_PASSWORD: ${SUPERSET_ANALYST_PASSWORD:-}
+    volumes:
+      - ../superset:/opt/superset:ro
+    depends_on:
+      superset-db:
+        condition: service_healthy
+    # Docker DNS takes 7 s to reject a stopped service name; fail fast instead.
+    dns_opt: ["timeout:1", "attempts:1"]
+    mem_limit: 768m
+    restart: "no"
+
+  superset:
+    # Same image as superset-init, built once from infrastructure/docker/superset.
+    build:
+      context: ../docker/superset
+    image: edl/superset:dev
+    profiles: ["bi"]
+    environment:
+      <<: *superset-env
+      # Keep the web process lean: one gunicorn worker with 20 threads (image default).
+      SERVER_WORKER_AMOUNT: "1"
+    volumes:
+      - ../superset:/opt/superset:ro
+    ports:
+      - "127.0.0.1:${SUPERSET_HOST_PORT:-8088}:8088"
+    depends_on:
+      superset-db:
+        condition: service_healthy
+      superset-init:
+        condition: service_completed_successfully
+      trino:
+        condition: service_started
+        required: false
+    dns_opt: ["timeout:1", "attempts:1"]
+    healthcheck:
+      test: ["CMD", "/app/docker/docker-healthcheck.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+    mem_limit: 1g
+    restart: unless-stopped
+
+volumes:
+  superset-db-data:

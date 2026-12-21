@@ -1,0 +1,117 @@
+table_name: monthly_revenue_v2
+main_dttm_col: revenue_month
+description: Monthly gross revenue, refunds and net revenue by policy type (Gold dataset v2).
+default_endpoint: null
+offset: 0
+cache_timeout: null
+schema: gold
+catalog: null
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+uuid: f42eca34-49a9-4fdf-86b9-6df00db35dd2
+metrics:
+- metric_name: total_net_revenue
+  verbose_name: Total net revenue
+  metric_type: sum
+  expression: SUM(net_revenue)
+  description: Gross revenue less refunds.
+  d3format: $,.2f
+  extra: null
+  warning_text: null
+- metric_name: total_gross_revenue
+  verbose_name: Total gross revenue
+  metric_type: sum
+  expression: SUM(gross_revenue)
+  description: Revenue received before refunds.
+  d3format: $,.2f
+  extra: null
+  warning_text: null
+- metric_name: total_refunds
+  verbose_name: Total refunds
+  metric_type: sum
+  expression: SUM(refunds)
+  description: Refunds taken off the gross revenue.
+  d3format: $,.2f
+  extra: null
+  warning_text: null
+- metric_name: payment_count
+  verbose_name: Completed payments
+  metric_type: sum
+  expression: SUM(completed_payment_count)
+  description: Number of payments received.
+  d3format: ',.0f'
+  extra: null
+  warning_text: null
+columns:
+- column_name: revenue_month
+  verbose_name: Revenue month
+  description: UTC month of payment_date, as the first day of the month.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: true
+  python_date_format: null
+  type: date
+- column_name: policy_type
+  verbose_name: Policy type
+  description: Policy type of the payment's policy.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: string
+- column_name: completed_payment_count
+  verbose_name: Completed payments
+  description: Payments received in the month.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: bigint
+- column_name: gross_revenue
+  verbose_name: Gross revenue
+  description: Sum of payment amounts received in the month.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: decimal(18,2)
+- column_name: refunds
+  verbose_name: Refunds
+  description: Sum of refunded payment amounts received in the month.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: decimal(18,2)
+- column_name: net_revenue
+  verbose_name: Net revenue
+  description: gross_revenue minus refunds.
+  expression: null
+  extra: null
+  filterable: true
+  groupby: true
+  is_active: true
+  is_dttm: false
+  python_date_format: null
+  type: decimal(18,2)
+version: 1.0.0
+database_uuid: 0b844600-1e66-4f18-90c8-395cf322d202

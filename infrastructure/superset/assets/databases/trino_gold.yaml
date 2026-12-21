@@ -1,0 +1,13 @@
+database_name: Trino Gold
+sqlalchemy_uri: trino://superset@trino:8080/lake
+cache_timeout: null
+expose_in_sqllab: false
+allow_run_async: false
+allow_ctas: false
+allow_cvas: false
+allow_dml: false
+allow_file_upload: false
+impersonate_user: false
+extra: {}
+uuid: 0b844600-1e66-4f18-90c8-395cf322d202
+version: 1.0.0

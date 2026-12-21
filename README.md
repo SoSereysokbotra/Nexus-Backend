@@ -135,6 +135,18 @@ Batch jobs and streams push their last-run metrics to Pushgateway from inside th
 (Airflow, Spark and streaming containers set `PUSHGATEWAY_URL`). Host-side `uv run` jobs run without
 it and skip the push. Pushing is best-effort: when the monitoring profile is off, jobs still run.
 
+To run Superset on Gold (M6; `bi` profile), add the `SUPERSET_*` values to `.env` and start only `lake`, `catalog`, `query` and `bi`:
+
+```bash
+docker compose --profile lake --profile catalog --profile query --profile bi up -d --build --wait
+# Superset http://127.0.0.1:8088 (admin + SUPERSET_ADMIN_PASSWORD; analyst + SUPERSET_ANALYST_PASSWORD)
+```
+
+Superset reads Gold only through Trino user `superset`. The `analyst` login is read-only for
+databases and datasets and has no SQL Lab. An example dashboard (revenue and claims) is
+imported at start. No Redis or Celery runs; async queries, alerts/reports and thumbnails are
+off. See [rb-superset.md](docs/runbooks/rb-superset.md).
+
 To stop everything, run `docker compose --profile lake --profile apps down`. Add `-v` to also delete the data. Stop the monitoring containers with `docker compose --profile monitoring stop`.
 
 ## Tests and checks

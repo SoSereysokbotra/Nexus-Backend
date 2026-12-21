@@ -1398,7 +1398,7 @@ Not everything runs at once. Services are grouped into compose profiles.
 | `streaming` | Kafka (KRaft, 1 broker), Kafka Connect + Debezium, the stream jobs | ~2.0 GB (measured in M4: Kafka ≈ 298 MiB, Connect ≈ 268 MiB of 768 MiB limits; one streaming job ≈ 684 MiB of 1 GiB. Measured in M6: 686 MiB idle, 957–990 MiB after a micro-batch with monitoring on or off — the growth is the Spark driver heap to its 768m, not the monitoring push — so the job limit is **1280 MiB**; measured total of sources + lake + catalog + streaming + one stream job = 3.17 GiB, ≈ 3.5 GiB with monitoring) |
 | `orchestration` | Airflow (LocalExecutor) + metadata DB | ~2.0 GB |
 | `monitoring` | Prometheus, Grafana, Alertmanager, `postgres-exporter-policy`, `postgres-exporter-payment`, `kafka-exporter`, `statsd-exporter`, `pushgateway` | ~0.7 GB (measured in M6 idle: ≈ 370 MiB; limits total 704 MiB: Prometheus 224, Grafana 288, Alertmanager 64, exporters 24–32 each) |
-| `bi` | Apache Superset + its metadata database (M6) | ~0.5–1 GB (to be measured in M6) |
+| `bi` | Apache Superset + its metadata database (M6) | ~2 GiB of limits: Superset 1 GiB, metadata DB 256 MiB, one-shot init 768 MiB (measured in M6 after the live checks and a restart: Superset ≈ 207–222 MiB, metadata DB ≈ 59–60 MiB) |
 
 Typical working sets:
 - M1: `sources` + `apps` + `lake` ≈ 2.9 GB
