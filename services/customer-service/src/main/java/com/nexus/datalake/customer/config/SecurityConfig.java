@@ -11,8 +11,11 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
- * customer-service endpoints need the {@code simulator} key (spec §13). The shared setup
- * (open health/metrics/docs, problem+json 401/403) comes from {@link ApiKeySecurity}.
+ * customer-service endpoints need the {@code simulator} key (spec §13): both v1 and v2.
+ * The shared setup (open health/metrics/docs, problem+json 401/403) comes from
+ * {@link ApiKeySecurity}. The grouped OpenAPI documents live under
+ * {@code /v3/api-docs.yaml/<group>}, which the shared open paths do not cover, so they
+ * are permitted here.
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
@@ -22,7 +25,8 @@ public class SecurityConfig {
             throws Exception {
         return ApiKeySecurity.apply(http, apiKeys, objectMapper)
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/v1/**").hasRole(ApiKeyRole.SIMULATOR.name())
+                        .requestMatchers("/v3/api-docs.yaml/**").permitAll()
+                        .requestMatchers("/v1/**", "/v2/**").hasRole(ApiKeyRole.SIMULATOR.name())
                         .anyRequest().denyAll())
                 .build();
     }

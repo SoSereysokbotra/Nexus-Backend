@@ -14,7 +14,7 @@ import com.nexus.datalake.customer.service.NewCustomer;
  * Body of {@code POST /v1/customers}. Field limits mirror the column sizes in §4.2.
  *
  * <p>v1 gap (§4.2, deliberate): {@code email} must be non-blank, but its format is NOT
- * validated. Do not add {@code @Email} here; strict validation arrives with v2 in M6.
+ * validated. Do not add {@code @Email} here; {@code /v2/customers} has the strict validation.
  */
 public record CreateCustomerRequest(
         @NotBlank @Size(max = 100) String firstName,

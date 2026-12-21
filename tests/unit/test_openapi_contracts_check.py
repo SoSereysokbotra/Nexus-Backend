@@ -23,22 +23,59 @@ def write(root: Path, relative: str, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def write_all_exports(root: Path, module) -> None:
+    """Write every exported spec and its committed copy with the same content."""
+    for service, files in module.SPECS.items():
+        for filename, committed in files:
+            write(root, f"services/{service}/target/openapi/{filename}", "openapi: 3.1.0\n")
+            write(root, committed.as_posix(), "openapi: 3.1.0\n")
+
+
 def test_openapi_check_reports_a_missing_export(tmp_path, monkeypatch, capsys):
     module = load("check_openapi_contracts")
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
     assert module.main([]) == 1
-    assert "is missing" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "is missing" in err
+    # customer-service has two documents: v1 and v2.
+    assert "customer-service-v1.yaml is missing" in err
+    assert "customer-service-v2.yaml is missing" in err
+
+
+def test_openapi_check_reports_a_missing_second_customer_service_export(tmp_path, monkeypatch, capsys):
+    module = load("check_openapi_contracts")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    write_all_exports(tmp_path, module)
+    (tmp_path / "services/customer-service/target/openapi/customer-service-v2.yaml").unlink()
+
+    assert module.main([]) == 1
+    err = capsys.readouterr().err
+    assert "customer-service-v2.yaml is missing" in err
+    assert "customer-service-v1.yaml is missing" not in err
 
 
 def test_openapi_check_detects_a_change_and_update_accepts_it(tmp_path, monkeypatch, capsys):
     module = load("check_openapi_contracts")
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-    for service, committed in module.SPECS.items():
-        write(tmp_path, f"services/{service}/target/openapi/{service}-v1.yaml", "openapi: 3.1.0\n")
-        write(tmp_path, committed.as_posix(), "openapi: 3.1.0\n")
+    write_all_exports(tmp_path, module)
     write(tmp_path, "services/claims-service/target/openapi/claims-service-v1.yaml", "openapi: 3.1.0\nnew: 1\n")
 
     assert module.main([]) == 1
     assert "+new: 1" in capsys.readouterr().err
     assert module.main(["--update"]) == 0
+    assert module.main([]) == 0
+
+
+def test_openapi_check_handles_the_v2_document(tmp_path, monkeypatch, capsys):
+    module = load("check_openapi_contracts")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    write_all_exports(tmp_path, module)
+    write(tmp_path, "services/customer-service/target/openapi/customer-service-v2.yaml", "openapi: 3.1.0\nv2: 1\n")
+
+    assert module.main([]) == 1
+    err = capsys.readouterr().err
+    assert "contracts/crm/customer-service-v2.yaml" in err
+    assert "+v2: 1" in err
+    assert module.main(["--update"]) == 0
+    assert (tmp_path / "contracts/crm/customer-service-v2.yaml").read_text(encoding="utf-8").endswith("v2: 1\n")
     assert module.main([]) == 0

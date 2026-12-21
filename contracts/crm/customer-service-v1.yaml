@@ -27,6 +27,7 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/CustomerResponse"
+      deprecated: true
   /v1/customers/{customerId}:
     get:
       tags:
@@ -46,6 +47,7 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/CustomerResponse"
+      deprecated: true
     delete:
       tags:
       - customer-controller
@@ -60,6 +62,7 @@ paths:
       responses:
         "200":
           description: OK
+      deprecated: true
     patch:
       tags:
       - customer-controller
@@ -84,6 +87,7 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/CustomerResponse"
+      deprecated: true
 components:
   schemas:
     CreateCustomerRequest:

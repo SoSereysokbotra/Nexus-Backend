@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 
 import com.nexus.datalake.customer.domain.Customer;
 import com.nexus.datalake.customer.service.CustomerService;
+import io.swagger.v3.oas.annotations.Operation;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -33,6 +34,7 @@ public class CustomerController {
     }
 
     @PostMapping
+    @Operation(deprecated = true)
     public ResponseEntity<CustomerResponse> create(@Valid @RequestBody CreateCustomerRequest request) {
         Customer customer = this.service.create(request.toNewCustomer());
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
@@ -43,17 +45,20 @@ public class CustomerController {
     }
 
     @GetMapping("/{customerId}")
+    @Operation(deprecated = true)
     public CustomerResponse get(@PathVariable long customerId) {
         return CustomerResponse.from(this.service.get(customerId));
     }
 
     @PatchMapping("/{customerId}")
+    @Operation(deprecated = true)
     public CustomerResponse update(@PathVariable long customerId,
             @Valid @RequestBody UpdateCustomerRequest request) {
         return CustomerResponse.from(this.service.update(customerId, request.toChanges()));
     }
 
     @DeleteMapping("/{customerId}")
+    @Operation(deprecated = true)
     public ResponseEntity<Void> delete(@PathVariable long customerId) {
         this.service.delete(customerId);
         return ResponseEntity.noContent().build();

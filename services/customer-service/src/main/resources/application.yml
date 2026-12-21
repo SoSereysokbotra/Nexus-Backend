@@ -44,8 +44,16 @@ management:
 springdoc:
   api-docs:
     version: openapi_3_1
+  # v1 and v2 are the two springdoc groups (/v3/api-docs.yaml/v1 and /v2), see OpenApiConfig.
+  enable-default-api-docs: false
 
 nexus:
+  api:
+    deprecation:
+      # v1 deprecation headers (RFC 9745 / RFC 8594), ISO dates taken at 00:00 UTC.
+      # Nothing is switched off at the sunset date (docs/runbooks/rb-api-deprecation.md).
+      deprecated-date: 2026-12-21
+      sunset-date: 2027-06-30
   security:
     api-keys:
       # A blank key disables that role: every request presenting a key for it gets 401.

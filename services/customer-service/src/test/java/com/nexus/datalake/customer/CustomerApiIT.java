@@ -5,8 +5,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
+import com.nexus.datalake.customer.api.CustomerEmailFormat;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
@@ -102,6 +104,10 @@ class CustomerApiIT {
         Instant createdAt = Instant.parse(body.get("createdAt").asString());
         Instant firstUpdatedAt = Instant.parse(body.get("updatedAt").asString());
         assertThat(created.getHeaders().getLocation()).hasToString("http://127.0.0.1:" + this.port + "/v1/customers/" + id);
+        assertThat(created.getHeaders().getFirst("Deprecation")).isEqualTo("@1797811200");
+        assertThat(created.getHeaders().getFirst("Sunset")).isEqualTo("Wed, 30 Jun 2027 00:00:00 GMT");
+        assertThat(created.getHeaders().getFirst(HttpHeaders.LINK))
+                .isEqualTo("</v2/customers>; rel=\"successor-version\"");
         // v1 stores the email exactly as given: not trimmed, not lower-cased (§4.2).
         assertThat(body.get("email").asString()).isEqualTo(" ADA@Example.com ");
         assertThat(firstUpdatedAt).isEqualTo(createdAt);
@@ -130,6 +136,81 @@ class CustomerApiIT {
                 java.sql.Timestamp.from(firstUpdatedAt), id);
         assertThat(row.get("deleted_at")).isNotNull();
         assertThat(row.get("moved")).isEqualTo(true);
+    }
+
+    @Test
+    void customerLifecycleThroughV2() {
+        ResponseEntity<String> created = v2Post("""
+                {"firstName": "Grace", "lastName": "Hopper", "email": "Grace.Hopper@Example.COM",
+                 "countryCode": "US", "registrationDate": "2026-12-01"}""");
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        JsonNode body = json(created);
+        long id = body.get("customerId").asLong();
+        assertThat(created.getHeaders().getLocation())
+                .hasToString("http://127.0.0.1:" + this.port + "/v2/customers/" + id);
+        // v2 accepts upper case and stores it as sent; Silver lower-cases it (§4.2, §11).
+        assertThat(body.get("email").asString()).isEqualTo("Grace.Hopper@Example.COM");
+        assertThat(created.getHeaders().getFirst("Deprecation")).isNull();
+        assertThat(created.getHeaders().getFirst("Sunset")).isNull();
+        assertThat(created.getHeaders().getFirst(HttpHeaders.LINK)).isNull();
+
+        ResponseEntity<String> patched = this.client.patch().uri("/v2/customers/{id}", id)
+                .contentType(MediaType.APPLICATION_JSON).body("""
+                        {"city": "Arlington"}""").retrieve().toEntity(String.class);
+        assertThat(patched.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(json(patched).get("city").asString()).isEqualTo("Arlington");
+
+        assertThat(this.client.delete().uri("/v2/customers/{id}", id).retrieve().toBodilessEntity().getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(this.client.get().uri("/v2/customers/{id}", id).retrieve().toEntity(String.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void v2RejectsABadEmailAndStoresNoRow() {
+        String email = "not-an-email";
+        long before = this.jdbc.queryForObject("SELECT count(*) FROM customers", Long.class);
+        ResponseEntity<String> response = v2Post("""
+                {"firstName": "Bad", "lastName": "Email", "email": "%s",
+                 "registrationDate": "2026-12-01"}""".formatted(email));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(response.getBody()).doesNotContain(email).contains("must be a valid email address");
+        assertThat(this.jdbc.queryForObject("SELECT count(*) FROM customers", Long.class)).isEqualTo(before);
+
+        ResponseEntity<String> created = v2Post("""
+                {"firstName": "Ada", "lastName": "Lovelace", "email": "ada@example.com",
+                 "registrationDate": "2026-12-01"}""");
+        long id = json(created).get("customerId").asLong();
+        ResponseEntity<String> badPatch = this.client.patch().uri("/v2/customers/{id}", id)
+                .contentType(MediaType.APPLICATION_JSON).body("""
+                        {"email": "still bad"}""").retrieve().toEntity(String.class);
+        assertThat(badPatch.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(badPatch.getBody()).doesNotContain("still bad");
+        assertThat(this.jdbc.queryForObject("SELECT email FROM customers WHERE customer_id = ?", String.class, id))
+                .isEqualTo("ada@example.com");
+    }
+
+    @Test
+    void v2CanReadPatchAndDeleteARowWithABadEmailFromTheLegacyPath() {
+        Long id = this.jdbc.queryForObject("""
+                INSERT INTO customers (first_name, last_name, email, registration_date)
+                VALUES ('Legacy', 'BadEmail', 'legacy-bad-email', DATE '2026-12-01')
+                RETURNING customer_id""", Long.class);
+
+        ResponseEntity<String> read = this.client.get().uri("/v2/customers/{id}", id).retrieve().toEntity(String.class);
+        assertThat(read.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(json(read).get("email").asString()).isEqualTo("legacy-bad-email");
+
+        ResponseEntity<String> patched = this.client.patch().uri("/v2/customers/{id}", id)
+                .contentType(MediaType.APPLICATION_JSON).body("""
+                        {"city": "York"}""").retrieve().toEntity(String.class);
+        assertThat(patched.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(json(patched).get("city").asString()).isEqualTo("York");
+        assertThat(json(patched).get("email").asString()).isEqualTo("legacy-bad-email");
+
+        assertThat(this.client.delete().uri("/v2/customers/{id}", id).retrieve().toBodilessEntity().getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
     }
 
     @Test
@@ -162,6 +243,10 @@ class CustomerApiIT {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
         assertThat(json(response).get("title").asString()).isEqualTo("Customer not found");
+        assertThat(response.getHeaders().getFirst("Deprecation")).isEqualTo("@1797811200");
+        assertThat(response.getHeaders().getFirst("Sunset")).isEqualTo("Wed, 30 Jun 2027 00:00:00 GMT");
+        assertThat(response.getHeaders().getFirst(HttpHeaders.LINK))
+                .isEqualTo("</v2/customers/999999>; rel=\"successor-version\"");
     }
 
     @Test
@@ -185,24 +270,47 @@ class CustomerApiIT {
     }
 
     /**
-     * Exports the OpenAPI document (§15.4.3). CI diffs it against contracts/ (§14).
+     * Exports the two OpenAPI documents (§15.4.3): v1 and v2, one springdoc group each.
+     * CI diffs them against contracts/ (§14).
      */
     @Test
-    void exportsOpenApiSpec() throws IOException {
+    void exportsOpenApiSpecs() throws IOException {
         RestClient anonymous = RestClient.create("http://127.0.0.1:" + this.port);   // docs need no key
         // Bytes, not String: the YAML response has no charset, and decoding it with the
         // HTTP default (ISO-8859-1) would corrupt non-ASCII characters.
-        byte[] spec = anonymous.get().uri("/v3/api-docs.yaml").retrieve().body(byte[].class);
-        assertThat(new String(spec, StandardCharsets.UTF_8)).contains("/v1/customers", "/v1/customers/{customerId}",
-                "title: customer-service API", "§4.2");
+        byte[] v1Spec = anonymous.get().uri("/v3/api-docs.yaml/v1").retrieve().body(byte[].class);
+        String v1 = new String(v1Spec, StandardCharsets.UTF_8);
+        assertThat(v1).contains("/v1/customers", "/v1/customers/{customerId}", "title: customer-service API",
+                "version: v1", "§4.2", "operationId: create", "operationId: get", "operationId: update",
+                "operationId: delete", "deprecated: true");
+        assertThat(v1).doesNotContain("/v2/customers");
 
-        Path target = Path.of("target", "openapi", "customer-service-v1.yaml");
-        Files.createDirectories(target.getParent());
-        Files.write(target, spec);
+        byte[] v2Spec = anonymous.get().uri("/v3/api-docs.yaml/v2").retrieve().body(byte[].class);
+        String v2 = new String(v2Spec, StandardCharsets.UTF_8);
+        assertThat(v2).contains("/v2/customers", "/v2/customers/{customerId}", "title: customer-service API",
+                "version: v2");
+        assertThat(v2).doesNotContain("/v1/customers", "deprecated: true");
+        // Consumers must see the email rule in the contract, on create and on patch.
+        JsonNode schemas = this.objectMapper.readTree(anonymous.get().uri("/v3/api-docs/v2").retrieve()
+                .body(byte[].class)).get("components").get("schemas");
+        for (String schema : List.of("CreateCustomerRequestV2", "UpdateCustomerRequestV2")) {
+            assertThat(schemas.get(schema).get("properties").get("email").get("pattern").asString()).as(schema)
+                    .isEqualTo(CustomerEmailFormat.REGEX);
+        }
+
+        Path target = Path.of("target", "openapi");
+        Files.createDirectories(target);
+        Files.write(target.resolve("customer-service-v1.yaml"), v1Spec);
+        Files.write(target.resolve("customer-service-v2.yaml"), v2Spec);
     }
 
     private ResponseEntity<String> post(String body) {
         return this.client.post().uri("/v1/customers").contentType(MediaType.APPLICATION_JSON).body(body)
+                .retrieve().toEntity(String.class);
+    }
+
+    private ResponseEntity<String> v2Post(String body) {
+        return this.client.post().uri("/v2/customers").contentType(MediaType.APPLICATION_JSON).body(body)
                 .retrieve().toEntity(String.class);
     }
 

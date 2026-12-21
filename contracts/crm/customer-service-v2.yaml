@@ -1,0 +1,205 @@
+openapi: 3.1.0
+info:
+  title: customer-service API
+  description: "Customer Management System of Nexus Insurance (crm_db). v2 validates\
+    \ the email format on create and on patch when email is present, with the CUS-002\
+    \ rule (spec §4.2, §11)."
+  version: v2
+servers:
+- url: /
+security:
+- apiKey: []
+paths:
+  /v2/customers:
+    post:
+      tags:
+      - customer-v-2-controller
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCustomerRequestV2"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CustomerResponse"
+  /v2/customers/{customerId}:
+    get:
+      tags:
+      - customer-v-2-controller
+      operationId: get
+      parameters:
+      - name: customerId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CustomerResponse"
+    delete:
+      tags:
+      - customer-v-2-controller
+      operationId: delete
+      parameters:
+      - name: customerId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+    patch:
+      tags:
+      - customer-v-2-controller
+      operationId: update
+      parameters:
+      - name: customerId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCustomerRequestV2"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CustomerResponse"
+components:
+  schemas:
+    CreateCustomerRequestV2:
+      type: object
+      properties:
+        firstName:
+          type: string
+          maxLength: 100
+          minLength: 0
+        lastName:
+          type: string
+          maxLength: 100
+          minLength: 0
+        email:
+          type: string
+          maxLength: 255
+          minLength: 0
+          pattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        phone:
+          type: string
+          maxLength: 30
+          minLength: 0
+        dateOfBirth:
+          type: string
+          format: date
+        addressLine:
+          type: string
+          maxLength: 255
+          minLength: 0
+        city:
+          type: string
+          maxLength: 100
+          minLength: 0
+        countryCode:
+          type: string
+          pattern: "[A-Z]{2}"
+        registrationDate:
+          type: string
+          format: date
+      required:
+      - email
+      - firstName
+      - lastName
+      - registrationDate
+    CustomerResponse:
+      type: object
+      properties:
+        customerId:
+          type: integer
+          format: int64
+        firstName:
+          type: string
+        lastName:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        dateOfBirth:
+          type: string
+          format: date
+        addressLine:
+          type: string
+        city:
+          type: string
+        countryCode:
+          type: string
+        registrationDate:
+          type: string
+          format: date
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    UpdateCustomerRequestV2:
+      type: object
+      properties:
+        firstName:
+          type: string
+          maxLength: 100
+          minLength: 1
+          pattern: .*\S.*
+        lastName:
+          type: string
+          maxLength: 100
+          minLength: 1
+          pattern: .*\S.*
+        email:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        phone:
+          type: string
+          maxLength: 30
+          minLength: 0
+        dateOfBirth:
+          type: string
+          format: date
+        addressLine:
+          type: string
+          maxLength: 255
+          minLength: 0
+        city:
+          type: string
+          maxLength: 100
+          minLength: 0
+        countryCode:
+          type: string
+          pattern: "[A-Z]{2}"
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      description: '`ApiKey <simulator key>`'
+      name: Authorization
+      in: header
