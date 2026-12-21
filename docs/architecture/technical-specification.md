@@ -3,8 +3,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.25, for review |
-| **Date** | 2026-12-19 |
+| **Status** | Draft v0.26, for review |
+| **Date** | 2026-12-20 |
 | **Changes in v0.2** | Hybrid data strategy: synthetic generator plus optional public datasets (Kaggle or open data) for calibration and seeding (§4.6, ADR-016). External file-based source added (§5.5, ADR-017). Q4 decided. |
 | **Changes in v0.3** | **Spring Boot application layer (required).** The four source systems become Spring Boot services that own their databases (§4.7). Claims are ingested through a paginated, rate-limited Claims API (§5.1). `policy-service` publishes domain events with the transactional outbox pattern (§5.2). A new `data-api-service` serves Gold data and backs the management dashboard (§7.6). The generator becomes a traffic simulator with a separate "legacy import" path (§4.6.8). ADR-018 to ADR-022. Q2 and Q9 decided; Q13 added. |
 | **Changes in v0.4** | **Decisions approved:** Q1: MinIO by default, SeaweedFS as fallback, S3 API only (ADR-002 **Accepted**). Q3: CDC Bronze tables are append-only Apache Iceberg (ADR-003 **Accepted**, amended). Q13: Java 21 LTS with Maven (ADR-023 **Accepted**). New §15.4 configuration plans covering storage, Spark/Iceberg and the Maven build. ADR files created in `docs/decisions/`. Q14 (bucket layout) raised by the storage decision. |
@@ -29,6 +29,7 @@
 | **Changes in v0.23** | **The dashboard reads the real Data API.** Every page was checked against Trino; the numbers match to the cent. Three fixes came out of it (§7.6): Kafka Connect is read in the background, never in a request; a query to a stopped Trino gives up after 4 s instead of 30, and the service's DNS rejects a stopped service's name in 1 s instead of 7; the service warms Trino whenever it becomes available, so the dashboard's first visit stays under its 8-second limit. |
 | **Changes in v0.24** | **Alerts as built (M6, step 2).** Prometheus loads the rules from `infrastructure/monitoring/prometheus/rules/edl-alerts.yml`; all rules are unit-tested with `promtool test rules`. Thresholds as built: `SourceServiceDown` 5 min (not 2 min; startup on the 6 GiB laptop can take longer); `PipelineStale` by schedule class (hourly 2 h, external 30 min, daily 48 h) only while Airflow's heartbeat counter moves; `ConsumerLagHigh` from `edl_stream_lag_events` (Spark streams have no Kafka consumer group); `StreamingStalled` guarded by Kafka up; `DQErrorRateHigh` uses the new `severity` label on `edl_dq_records_last_run`; new `DataApiDown` alert (down now, up within 12 h). §12.2 lists the gaps that have no metric yet: `StorageHigh`, `OrphansAging`, `DataApiLatencyHigh` (no histogram buckets) and readiness-down detection. |
 | **Changes in v0.25** | **Dashboards as built (M6, step 3).** Seven provisioned dashboards (`01-platform-overview` … `07-applications`) in folder EDL, datasource uid `prometheus`, with template variables `$pipeline`, `$entity`, `$stream`, `$service`. Platform overview shows firing alerts from `ALERTS{alertstate="firing"}` and up / total targets by job (not a percent: off profiles are expected). Pushgateway freshness: ages are always shown; stream lag, average latency and events in last batch are shown only while `time() − edl_stream_last_progress_timestamp < 300`, while last-progress age is not guarded. Latency is average (`sum / count`) and max, not p95. DQ error rejection rate uses the same formula and 2 h guard as `DQErrorRateHigh`; 5xx share and heap use the same formulas as their alerts. Spark has one duration panel for all stages. `scripts/check_dashboards.py` validates the JSON, datasource and runs every panel PromQL query against Prometheus. Gaps: no container CPU/memory (no cAdvisor/node-exporter), no p95 (no histogram buckets), no Spark internal metrics (no scrape target), no Airflow DAG/task panels (only heartbeat verified), no object-storage capacity or orphan-age metrics (§12.2 gaps), no readiness-DOWN metric (only scrape `up`). |
+| **Changes in v0.26** | **Superset added to M6 (owner decision of 2026-12-18; details 2026-12-20).** Apache Superset was already in the users table and the architecture diagram, but no milestone built it. It becomes a small M6 step after monitoring, so the owner can practise BI on the real Gold data (a cloud tool such as Looker Studio cannot reach the laptop's Trino). Decisions: own `bi` profile; Superset reads **Gold only**, through a new Trino user `superset` in `rules.json`; two logins, `admin` and a read-only `analyst`; one example dashboard kept in Git and imported at start. See M6 tasks and §15.2. |
 | **Source** | [project.md](../../project.md) |
 | **Scope** | Requirements, components, data contracts, architecture decisions and milestone acceptance criteria. No implementation yet. |
 
@@ -1397,6 +1398,7 @@ Not everything runs at once. Services are grouped into compose profiles.
 | `streaming` | Kafka (KRaft, 1 broker), Kafka Connect + Debezium, the stream jobs | ~2.0 GB (measured in M4: Kafka ≈ 298 MiB, Connect ≈ 268 MiB of 768 MiB limits; one streaming job ≈ 684 MiB of 1 GiB. Measured in M6: 686 MiB idle, 957–990 MiB after a micro-batch with monitoring on or off — the growth is the Spark driver heap to its 768m, not the monitoring push — so the job limit is **1280 MiB**; measured total of sources + lake + catalog + streaming + one stream job = 3.17 GiB, ≈ 3.5 GiB with monitoring) |
 | `orchestration` | Airflow (LocalExecutor) + metadata DB | ~2.0 GB |
 | `monitoring` | Prometheus, Grafana, Alertmanager, `postgres-exporter-policy`, `postgres-exporter-payment`, `kafka-exporter`, `statsd-exporter`, `pushgateway` | ~0.7 GB (measured in M6 idle: ≈ 370 MiB; limits total 704 MiB: Prometheus 224, Grafana 288, Alertmanager 64, exporters 24–32 each) |
+| `bi` | Apache Superset + its metadata database (M6) | ~0.5–1 GB (to be measured in M6) |
 
 Typical working sets:
 - M1: `sources` + `apps` + `lake` ≈ 2.9 GB
@@ -1839,6 +1841,7 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - `data-api-service` (§7.6): Gold endpoints, dataset catalogue, platform endpoints for the dashboard, API-key roles with PII masking, caching, OpenAPI contract.
 - `customer-service` `/v2` with strict email validation; v1 deprecation exercised per §11.
 - Optional: thin React management dashboard on top of the Data API. *Built first, in its own repository (§12.5); M6 connects it.*
+- Apache Superset for self-service BI on Gold (after monitoring; v0.26): its own `bi` compose profile and metadata database; connects to Trino as the user `superset`, which `infrastructure/trino/rules.json` allows `SELECT` on `lake.gold` only. Trino has no authentication on the laptop, so the user name is declared by the client: the rule prevents mistakes, not attacks. Two logins from `.env`: `admin`, and `analyst` with a read-only role (view dashboards and explore Gold; no database, dataset or user administration). One example dashboard (revenue and claims) is exported to `infrastructure/superset/` and imported at start. Host port on 127.0.0.1 only; memory measured and recorded in §15.2; it is not run together with `streaming` and `spark`.
 
 **Acceptance criteria**
 - [ ] Every alert in Section 12.2 is triggered at least once by a test or chaos scenario, with a screenshot or log as evidence.
@@ -1847,6 +1850,7 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - [ ] Data API: `/v1/customers/{id}/360` p95 measured on warm and cold cache and reported; the `analyst` role never receives unmasked PII (test); every PII access appears in the audit log.
 - [ ] Coverage ≥ 80% on the target packages; E2E suite green.
 - [ ] A demo script exists that shows a live CDC event moving from Postgres to Gold, plus a recovery from a failure, in under 10 minutes.
+- [ ] Superset (`bi` profile) shows the example dashboard after a fresh start; the `superset` Trino user is refused on Silver and Bronze (test); the `analyst` login cannot change the database connection or datasets.
 
 ### M7 — Hadoop and Cloud
 **Tasks**
