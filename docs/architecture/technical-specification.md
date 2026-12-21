@@ -1281,6 +1281,16 @@ Alert delivery in dev: Grafana / Alertmanager UI (null receiver). A chat webhook
 ### 12.3 Logging
 Structured JSON logs carrying `pipeline`, `batch_id`, `entity` and `run_id` on every line, so a batch can be traced end to end.
 
+**As built (M6).** The Java services write ECS JSON with a `traceId` (§4.7). The Python jobs write one JSON object per log line through `ingestion/logs.py` (standard library only):
+
+- **Fields.** `timestamp` (UTC), `level`, `logger`, `event` or `message`, `pipeline`, `batch_id`, `entity`, `run_id` and `pipeline_run_id`. A field that does not apply is `null`. An exception stays inside its line.
+- **Ids.** `pipeline_run_id` is the Airflow run id, or `null` on host runs and streams. `run_id` is the job's own run: the Airflow run id for extract, external files and Gold, the Silver run id for Silver, the micro-batch id for streams, and `null` for maintenance.
+- **Tracing a batch.** A Silver line lists its `batch_ids`, so extract → Silver is an exact link. Gold reads whole Silver tables and records no batch ids, so Silver → Gold is only the next publish after the Silver run.
+- **Output.** Batch jobs log on stderr, which ends up in the Airflow task log; streams log on stdout. Command results printed on stdout are not log lines. Only the `ingestion` and `processing` loggers are at `INFO`; the rest stay at `WARNING`.
+- **Masking.** Credentials, email addresses and PostgreSQL `DETAIL`/`CONTEXT` lines are removed from log lines. Command results and the `error` columns in `platform_meta` keep the raw text.
+
+Runbook: `docs/runbooks/rb-logging.md`. Reading the lines from a real Airflow task log is not checked live yet.
+
 ### 12.4 Grafana dashboards
 1. Platform overview
 2. Ingestion
