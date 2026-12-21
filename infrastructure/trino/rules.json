@@ -10,6 +10,15 @@
       "allow": "none"
     },
     {
+      "user": "superset",
+      "catalog": "lake",
+      "allow": "read-only"
+    },
+    {
+      "user": "superset",
+      "allow": "none"
+    },
+    {
       "allow": "all"
     }
   ],
@@ -26,6 +35,15 @@
     },
     {
       "user": "data-api|data-api-pii",
+      "owner": false
+    },
+    {
+      "user": "superset",
+      "schema": "gold|information_schema",
+      "owner": false
+    },
+    {
+      "user": "superset",
       "owner": false
     },
     {
@@ -142,6 +160,17 @@
     },
     {
       "user": "data-api|data-api-pii",
+      "privileges": []
+    },
+    {
+      "user": "superset",
+      "schema": "gold",
+      "privileges": [
+        "SELECT"
+      ]
+    },
+    {
+      "user": "superset",
       "privileges": []
     },
     {
