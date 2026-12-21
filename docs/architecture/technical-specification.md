@@ -282,7 +282,7 @@ Each source table has **exactly one ingestion path at a time** (ADR-005). This p
 
 Update profile: low volume. Address and email changes happen occasionally.
 
-Known source gap (deliberate, documented): the `customer-service` **v1** API checks only that `email` is non-blank and does not validate its format. This mirrors a common real-world legacy gap, and the data quality layer must catch the result (`CUS-002`). A v2 endpoint with strict validation arrives in M6 and exercises API versioning (§11).
+Known source gap (deliberate, documented): the `customer-service` **v1** API checks only that `email` is non-blank and does not validate its format. This mirrors a common real-world legacy gap, and the data quality layer must catch the result (`CUS-002`). **`/v2/customers`** (built in M6) has the same endpoints and fields with strict validation: on create, and on patch when `email` is present, the email must match the `CUS-002` pattern `^[^@\s]+@[^@\s]+\.[^@\s]+$`. Spaces are rejected; upper case is stored as sent. The `400` problem+json has `errors.email` and never repeats the address. Rows that already have a bad email can still be read, patched on other fields and deleted. API versioning: §11.
 
 ### 4.3 Policy Management System: `policy_db` (PostgreSQL)
 
@@ -563,7 +563,7 @@ The four source systems are real applications (ADR-018), so CDC and extraction w
 
 | Service | Database | Key endpoints (v1) | Business rules enforced |
 |---|---|---|---|
-| `customer-service` | `crm_db` (PostgreSQL) | `POST /v1/customers`, `GET`, `PATCH /v1/customers/{id}`, `DELETE /v1/customers/{id}` (soft delete) | Required names, registration date; v1 email gap (§4.2) |
+| `customer-service` | `crm_db` (PostgreSQL) | `POST /v1/customers`, `GET`, `PATCH /v1/customers/{id}`, `DELETE /v1/customers/{id}` (soft delete); the same four under `/v2/customers` | Required names, registration date; v1 email gap, strict in v2 (§4.2). v1 is deprecated (§11) |
 | `policy-service` | `policy_db` (PostgreSQL) | `POST /v1/policies`, `GET /v1/policies/{id}`, `POST /v1/policies/{id}/activate`, `/lapse`, `/cancel`, `/expire` | Status state machine (§4.7.1); `end_date ≥ start_date`; premium > 0; **writes outbox events** (M4) |
 | `payment-service` | `payment_db` (PostgreSQL) | `POST /v1/payments` (bill an instalment), `GET /v1/payments/{id}`, `POST /v1/payments/{id}/complete` (body: `method`), `/fail`, `/refund` | A payment cannot be completed twice; a refund only after completion; `payment_date` set on completion (§4.7.1) |
 | `claims-service` | `claims_db` (MongoDB) | `POST /v1/claims`, `GET /v1/claims/{claimId}`, `POST /v1/claims/{claimId}/review` (body: adjuster), `/approve` (body: `approvedAmount`), `/reject`, `/pay`; **`GET /v1/claims` extraction API** (§4.5, M2) | Claim lifecycle (§4.7.1); `approved_amount ≤ claim_amount`; appends to `status_history` on every transition |
@@ -577,7 +577,7 @@ The four source systems are real applications (ADR-018), so CDC and extraction w
 | Language and runtime | **Java 21 LTS** (ADR-023), Eclipse Temurin distribution; the current Spring Boot release (it must support Java 21), pinned in `infrastructure/VERSIONS.md`. Virtual threads enabled (`spring.threads.virtual.enabled=true`): the services are I/O-bound, and this keeps thread memory low. |
 | Build | **Maven** multi-module build: `services/pom.xml` is the parent and aggregator, and each module has its own `pom.xml`. A shared `common` module holds error handling, API-key security, the chaos profile and logging. Maven Wrapper (`./mvnw`). Details in §15.4.3. |
 | Persistence | Spring Data JPA (PostgreSQL), Spring Data MongoDB (claims); Flyway for PostgreSQL schemas; Mongo indexes created on startup |
-| API docs | springdoc-openapi; each spec is committed as `contracts/<source>/<service>-v1.yaml` and CI fails if a fresh export differs |
+| API docs | springdoc-openapi; each spec is committed as `contracts/<source>/<service>-v1.yaml` (`customer-service` also has `-v2.yaml`) and CI fails if a fresh export differs |
 | Observability | Actuator health/readiness; Micrometer Prometheus registry; JSON logs with a `traceId` |
 | Resilience demo | `chaos` Spring profile, configurable at runtime through an admin endpoint: add latency, return `503` at a set rate, or refuse all requests (simulated outage) |
 | Memory | Heap sized with `-XX:MaxRAMPercentage` from a 384 MB container limit, target ≤ 350 MB RSS (§15.2, §15.4.4) |
@@ -1206,7 +1206,7 @@ Each scenario gets an **automated or scripted chaos test** in M6 (for example `d
 | Column removed | Landed (column absent) | Load **halts** for that entity if the column is required; continues if optional | Critical |
 | Type widened (e.g. INT → BIGINT) | Landed | Iceberg supports type promotion; contract bump | Warning |
 | Type changed incompatibly / renamed | Landed | Load **halts** for that entity | Critical |
-| New API version (e.g. `customer-service` `/v2`, strict email validation, renamed field) | Extractor keeps using v1 until its contract is upgraded; v1 stays available for a documented deprecation period | Contract bump, then migrate the extractor to v2 | Info: "deprecated API version in use" |
+| New API version (built: `customer-service` `/v2`, strict email validation) | None for customers: the lake extracts them from `crm_db`, not through the API. v1 keeps working, is marked deprecated in OpenAPI, and sends `Deprecation`, `Sunset` and `Link` headers (`nexus.api.deprecation.*`: deprecated 2026-12-21, sunset 2027-06-30). Nothing switches off at the sunset date | Move API callers to v2 (`docs/runbooks/rb-api-deprecation.md`). For a source extracted through its API (claims), the extractor stays on the old version until its contract is upgraded | Info: `DeprecatedApiVersionInUse` (§12.2) |
 | New outbox event version (`event_version` 2) | Landed (payload stored as-is) | Consumers handle every version listed in the contract; unknown versions fail `EVT-002` and are quarantined | Warning |
 
 Flyway migrations in the services are the **origin** of source schema changes. A migration that changes a column the lake reads must be accompanied by a contract update in the same pull request. A CI check compares the Flyway schema with `contracts/` and fails on a mismatch.
@@ -1269,6 +1269,7 @@ Rules live in `infrastructure/monitoring/prometheus/rules/edl-alerts.yml`; tests
 | `DataApiDown` | `up{service="data-api-service"} == 0` for 5 min while `max_over_time(up[12h]) == 1`: "down; it was up within the last 12 h". Its own alert, because `data-api-service` has no sibling in `query` | critical |
 | `ServiceErrorRateHigh` | 5xx share of `http_server_requests_seconds_count` > 5% for 5 min per service, while the service is up and has traffic | warning |
 | `JvmMemoryHigh` | `jvm_memory_used_bytes / jvm_memory_max_bytes` (area heap) > 90% for 10 min per service | warning |
+| `DeprecatedApiVersionInUse` | `increase(http_server_requests_seconds_count[15m]) > 0` for `customer-service` and `uri=~"/v1/customers.*"`. Not counted: calls refused with 401/403 (no `uri` label), and possibly the first call after a service start | info |
 
 **Gaps (no rule yet; no real metric):**
 - `StorageHigh` — no object-storage capacity metric (SeaweedFS `/metrics` is not scraped). Smallest fix: scrape it, or push a bucket-size gauge from maintenance.
@@ -1629,7 +1630,7 @@ Artifact names follow Spring Boot 4, where each technology has its own starter a
 | One service and its dependencies | `./mvnw -pl policy-service -am verify` |
 | Run one service locally | `./mvnw -pl claims-service spring-boot:run -Dspring-boot.run.profiles=local` |
 
-**OpenAPI export.** An integration test in each service fetches `/v3/api-docs.yaml` and writes `target/openapi/<service>-v1.yaml`. The committed copy is `contracts/<source>/<service>-v1.yaml`, next to the data contracts of the same source (`crm/customer-service-v1.yaml`, `policy/…`, `payment/…`, `claims/claims-service-v1.yaml`). `scripts/check_openapi_contracts.py` diffs the two in CI (§14); `--update` accepts an intended change, which is then committed in the same pull request. Data contracts are named after their entity (a lower-case identifier), so the hyphenated spec files are never read as data contracts.
+**OpenAPI export.** An integration test in each service fetches `/v3/api-docs.yaml` and writes `target/openapi/<service>-v1.yaml`. The committed copy is `contracts/<source>/<service>-v1.yaml`, next to the data contracts of the same source (`crm/customer-service-v1.yaml`, `policy/…`, `payment/…`, `claims/claims-service-v1.yaml`). `scripts/check_openapi_contracts.py` diffs the two in CI (§14); `--update` accepts an intended change, which is then committed in the same pull request. Data contracts are named after their entity (a lower-case identifier), so the hyphenated spec files are never read as data contracts. `customer-service` has two documents, one springdoc group per API version: `/v3/api-docs.yaml/v1` and `/v3/api-docs.yaml/v2`, exported to `customer-service-v1.yaml` and `customer-service-v2.yaml`. Its ungrouped document is off (`springdoc.enable-default-api-docs=false`).
 
 #### 15.4.4 Java runtime and container images
 
@@ -1670,7 +1671,7 @@ Defined in `infrastructure/compose/apps.yml`; one image per service from the §1
 
 - **Secrets** from `.env`: the `<DB>_DB_APP_PASSWORD` and `<DB>_DB_OWNER_PASSWORD` of each database, plus `SIMULATOR_API_KEY`, `EXTRACTOR_API_KEY` and `ADMIN_API_KEY` (§13). Compose refuses to start if one is missing.
 - **Health:** `/actuator/health/readiness`, which is UP only after migrations ran and the database is reachable.
-- **Open endpoints** (no key): health, info, Prometheus metrics, `/v3/api-docs` and Swagger UI. Every `/v1` endpoint needs the `simulator` key in M1.
+- **Open endpoints** (no key): health, info, Prometheus metrics, `/v3/api-docs` and Swagger UI. Every `/v1` endpoint (and `/v2` in `customer-service`) needs the `simulator` key in M1.
 - **On the host** (outside Docker), a service runs with the `local` Spring profile, which reads `.env` and the published database ports.
 
 ---
