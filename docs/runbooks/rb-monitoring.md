@@ -213,9 +213,17 @@ MSYS_NO_PATHCONV=1 docker run --rm --entrypoint amtool \
 | `SourceServiceDown` | critical | One business service is down for 5 min while a sibling in `apps` is up | Check the container and its log (`docker compose ps`, `docker compose logs <service>`); restart it (`docker compose --profile apps up -d --wait <service>`); check its database is healthy. |
 | `DataApiDown` | critical | `data-api-service` is down now for 5 min, and it was up within the last 12 h | Check the `data-api-service` and Trino containers; start `docker compose --profile query up -d --wait`; check logs and `/actuator/health/readiness`. |
 | `ServiceErrorRateHigh` | warning | A Spring Boot service has a 5xx share over 5% for 5 min (the service must be up and have traffic) | Read the service log for exceptions; check its database and Trino (for the Data API); check whether the chaos profile is active. |
+| `DeprecatedApiVersionInUse` | info | `customer-service` served any `/v1/customers*` request in the last 15 min (`sum by (service) (increase(http_server_requests_seconds_count{job="spring-boot", service="customer-service", uri=~"/v1/customers.*"}[15m])) > 0`) | Move the caller to `/v2/customers` (`rb-api-deprecation.md`). The simulator uses v1 by default, so this alert is expected on normal simulator runs. Requests refused with 401/403 are not counted, and the first request after a service start can be missed. |
 | `JvmMemoryHigh` | warning | Heap usage of a Spring Boot service is over 90% of the max for 10 min | Check `docker stats`, the service log and recent load; restart the service only if it is stuck. |
 
 ### Guards and trade-offs
+
+- **Deprecated API version.** `DeprecatedApiVersionInUse` is `info` only. It uses the
+  existing `http_server_requests_seconds_count` with its `uri` label, for
+  `customer-service` and `uri=~"/v1/customers.*"` only (the other services have no v2).
+  Two limits: requests refused with `401`/`403` have no `/v1/customers` `uri` label and are
+  not counted; the very first request after a service start can be missed, because the
+  counter starts at 1. Normal simulator runs use v1, so the alert is expected then.
 
 - **Off on purpose.** Profiles are often stopped on this laptop, so a plain `up == 0` alert
   would fire all the time. `SourceServiceDown` fires only when one business service is down

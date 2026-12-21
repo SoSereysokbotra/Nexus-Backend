@@ -168,6 +168,22 @@ groups:
           summary: "{{ $labels.service }} has a high 5xx rate"
           description: "5xx rate of {{ $labels.service }} is over 5% for 5 min."
 
+      # customer-service v1 is deprecated (spec §11, docs/runbooks/rb-api-deprecation.md).
+      # No new metric: the existing request counter with its uri label. Only customer-service
+      # /v1/customers* counts. Limits: requests refused with 401/403 have no /v1/customers uri
+      # label, and the very first request after a service start can be missed (the counter
+      # starts at 1).
+      - alert: DeprecatedApiVersionInUse
+        expr: >-
+          sum by (service) (
+            increase(http_server_requests_seconds_count{job="spring-boot", service="customer-service", uri=~"/v1/customers.*"}[15m])
+          ) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "Deprecated API version in use on {{ $labels.service }}"
+          description: "{{ $labels.service }} served v1 customer requests in the last 15 min. v1 is deprecated; move callers to /v2 (rb-api-deprecation.md)."
+
       - alert: JvmMemoryHigh
         expr: >-
           (

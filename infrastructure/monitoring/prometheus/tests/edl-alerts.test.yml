@@ -468,6 +468,45 @@ tests:
         alertname: ServiceErrorRateHigh
         exp_alerts: []
 
+  # ---------------------------------------------------------------- DeprecatedApiVersionInUse
+  # v1 customer traffic sums to one alert per service, even with several uris.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="spring-boot",instance="customer-service:8081",service="customer-service",status="201",uri="/v1/customers"}'
+        values: '0+10x20'
+      - series: 'http_server_requests_seconds_count{job="spring-boot",instance="customer-service:8081",service="customer-service",status="200",uri="/v1/customers/{customerId}"}'
+        values: '0+5x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DeprecatedApiVersionInUse
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              service: customer-service
+            exp_annotations:
+              summary: "Deprecated API version in use on customer-service"
+              description: "customer-service served v1 customer requests in the last 15 min. v1 is deprecated; move callers to /v2 (rb-api-deprecation.md)."
+
+  # Only v2 traffic: no alert (the other services have no v2 and are not deprecated).
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="spring-boot",instance="customer-service:8081",service="customer-service",status="201",uri="/v2/customers"}'
+        values: '0+10x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DeprecatedApiVersionInUse
+        exp_alerts: []
+
+  # No traffic since the service started (counter flat): no alert.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="spring-boot",instance="customer-service:8081",service="customer-service",status="200",uri="/v1/customers/{customerId}"}'
+        values: '5x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DeprecatedApiVersionInUse
+        exp_alerts: []
+
   # ---------------------------------------------------------------- JvmMemoryHigh
   - interval: 1m
     input_series:
