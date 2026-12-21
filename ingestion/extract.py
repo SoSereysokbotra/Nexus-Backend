@@ -38,7 +38,7 @@ import psycopg
 from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 from pymongo.errors import ConnectionFailure
 
-from ingestion import contracts, metrics, sources
+from ingestion import contracts, logs, metrics, sources
 from ingestion.bronze import BatchWriter, staging_prefix
 from ingestion.contracts import Contract
 from ingestion.metadata.store import HISTORY_START, BatchSpec, MetadataStore
@@ -136,40 +136,46 @@ class Extractor:
         """Extract one window (from the watermark, or the given one for a replay)."""
         began = self._monotonic()
         result = Result(contract.name, "FAILED")
-        for retry in range(self.retries + 1):
-            try:
-                if window is None:
-                    window = plan_window(
-                        self.metadata.watermark(contract.source_system, contract.source_entity),
-                        source.now(),
-                        self.overlap,
-                    )
+        with logs.bind(
+            pipeline=metrics.pipeline_name("extract", contract.name),
+            entity=contract.source_entity,
+            run_id=pipeline_run_id,
+            pipeline_run_id=pipeline_run_id,
+        ):
+            for retry in range(self.retries + 1):
+                try:
                     if window is None:
-                        result.status = "SKIPPED"
-                        break
-                result.attempts += 1
-                self._attempt(contract, source, window, pipeline_run_id, result)
-                break
-            except RETRYABLE as err:
-                if retry == self.retries:
-                    raise
-                delay = backoff(retry)
-                log.warning(
-                    "%s: connection error (%s); retry %d/%d in %.1fs",
-                    contract.name,
-                    err,
-                    retry + 1,
-                    self.retries,
-                    delay,
-                )
-                self._sleep(delay)
-        result.duration_s = round(self._monotonic() - began, 3)
-        log.info(
-            json.dumps(
-                {"event": "bronze_batch", **{k: v for k, v in asdict(result).items() if k != "files"}},
-                separators=(",", ":"),
+                        window = plan_window(
+                            self.metadata.watermark(contract.source_system, contract.source_entity),
+                            source.now(),
+                            self.overlap,
+                        )
+                        if window is None:
+                            result.status = "SKIPPED"
+                            break
+                    result.attempts += 1
+                    self._attempt(contract, source, window, pipeline_run_id, result)
+                    break
+                except RETRYABLE as err:
+                    if retry == self.retries:
+                        raise
+                    delay = backoff(retry)
+                    with logs.bind(batch_id=result.batch_id):
+                        log.warning(
+                            "%s: connection error (%s); retry %d/%d in %.1fs",
+                            contract.name,
+                            err,
+                            retry + 1,
+                            self.retries,
+                            delay,
+                        )
+                    self._sleep(delay)
+            result.duration_s = round(self._monotonic() - began, 3)
+            logs.event(
+                log,
+                "bronze_batch",
+                **{k: v for k, v in asdict(result).items() if k != "files"},
             )
-        )
         if result.status in ("COMMITTED", "SKIPPED"):
             metrics.record_extraction(
                 source=contract.source_system,
@@ -194,30 +200,31 @@ class Extractor:
         )
         result.batch_id, result.window_start, result.window_end = spec.batch_id, _iso(window.start), _iso(window.end)
         started = self.metadata.start(spec, contract_version=contract.version, pipeline_run_id=pipeline_run_id)
-        try:
-            writer = BatchWriter(self.objects, contract, spec.batch_id, started.ingested_at)
-            complete = self._prepare(source, spec, writer)
-            if not complete:
-                for chunk in source.read(window, self.chunk_size):
-                    writer.stage(chunk)
-                if isinstance(source, sources.Resumable):
-                    _write_checkpoint(
-                        self.objects,
-                        spec.batch_id,
-                        cursor=self.metadata.resume_cursor(spec.batch_id),
-                        parts=len(writer.staged),
-                        complete=True,
-                    )
-            files = writer.publish()
-            self.metadata.commit(spec, row_count=writer.rows, files=files, bytes_written=writer.bytes)
-        except BaseException as err:
-            # Includes KeyboardInterrupt. A hard kill skips this, which is also safe: the batch
-            # stays RUNNING (never COMMITTED) and the watermark does not move.
+        with logs.bind(batch_id=spec.batch_id):
             try:
-                self.metadata.fail(spec, f"{type(err).__name__}: {err}")
-            except Exception:
-                log.exception("%s: could not record the failure of batch %s", contract.name, spec.batch_id)
-            raise
+                writer = BatchWriter(self.objects, contract, spec.batch_id, started.ingested_at)
+                complete = self._prepare(source, spec, writer)
+                if not complete:
+                    for chunk in source.read(window, self.chunk_size):
+                        writer.stage(chunk)
+                    if isinstance(source, sources.Resumable):
+                        _write_checkpoint(
+                            self.objects,
+                            spec.batch_id,
+                            cursor=self.metadata.resume_cursor(spec.batch_id),
+                            parts=len(writer.staged),
+                            complete=True,
+                        )
+                files = writer.publish()
+                self.metadata.commit(spec, row_count=writer.rows, files=files, bytes_written=writer.bytes)
+            except BaseException as err:
+                # Includes KeyboardInterrupt. A hard kill skips this, which is also safe: the batch
+                # stays RUNNING (never COMMITTED) and the watermark does not move.
+                try:
+                    self.metadata.fail(spec, f"{type(err).__name__}: {err}")
+                except Exception:
+                    log.exception("%s: could not record the failure of batch %s", contract.name, spec.batch_id)
+                raise
         result.status, result.rows, result.bytes, result.files = "COMMITTED", writer.rows, writer.bytes, files
         result.lag_s = round((datetime.now(UTC) - window.end).total_seconds(), 3)
 
@@ -366,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--window-start must be before --window-end")
         replay = Window(args.window_start, args.window_end)
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stderr)
+    logs.configure()
     sources.load_env()
     try:
         loaded = selected(None if args.all else args.contracts, allow_disabled=args.allow_disabled)

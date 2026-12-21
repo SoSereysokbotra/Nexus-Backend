@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -35,7 +36,7 @@ from datetime import UTC, datetime
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from ingestion import contracts, metrics
+from ingestion import contracts, logs, metrics
 from ingestion.contracts import Contract
 from ingestion.metadata.store import BatchRun, MetadataStore
 from processing.common import paths, tables
@@ -43,6 +44,8 @@ from processing.common.dq import engine
 from processing.common.dq import rules as dq_rules
 from processing.common.dq.engine import ERROR_OK, FAILED, REASONS
 from processing.silver.specs import DerivedTable, EntitySpec
+
+log = logging.getLogger("processing.silver")
 
 QUARANTINE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("_record_id", "string"),
@@ -88,7 +91,14 @@ def bronze_uris(batches: list[BatchRun]) -> list[str]:
     return [paths.layer("BUCKET_BRONZE", key) for batch in batches for key in (batch.files or [])]
 
 
-def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, full: bool = False) -> Summary:
+def build(
+    spec: EntitySpec,
+    *,
+    spark: SparkSession,
+    metadata: MetadataStore,
+    full: bool = False,
+    pipeline_run_id: str | None = None,
+) -> Summary:
     """Loads one Silver table; returns what happened (see the module docstring)."""
     began = time.monotonic()
     contract = contracts.load(spec.contract)
@@ -102,70 +112,76 @@ def build(spec: EntitySpec, *, spark: SparkSession, metadata: MetadataStore, ful
     if not files:
         _refresh_orphans(spark, spec, contract, rules)
         metrics.record_pipeline(pipeline, round(time.monotonic() - began, 3), stage="silver")
+        with logs.bind(pipeline=pipeline, entity=spec.entity, pipeline_run_id=pipeline_run_id):
+            logs.event(log, "silver_run", **asdict(summary), batch_ids=[])
         return summary
 
     run_id = run_id_for(contract.name, batches, datetime.now(UTC))
     summary.run_id, summary.batches = run_id, len(batches)
+    batch_ids = [batch.batch_id for batch in batches]
     metadata.start_silver(run_id, contract.name, full_rebuild=full)
-    try:
-        raw = spark.read.parquet(*files)
-        summary.rows_read = raw.count()
+    with logs.bind(pipeline=pipeline, entity=spec.entity, run_id=run_id, pipeline_run_id=pipeline_run_id):
+        try:
+            raw = spark.read.parquet(*files)
+            summary.rows_read = raw.count()
 
-        bronze = prepare(spec, raw)
-        checked = engine.with_checks(bronze, rules).cache()
-        loaded = checked.count()
-        summary.rows_dropped = max(0, summary.rows_read - loaded)
+            bronze = prepare(spec, raw)
+            checked = engine.with_checks(bronze, rules).cache()
+            loaded = checked.count()
+            summary.rows_dropped = max(0, summary.rows_read - loaded)
 
-        valid = engine.with_orphan_flag(checked.filter(F.col(ERROR_OK)), rules, spark)
-        rejected = checked.filter(~F.col(ERROR_OK))
-        summary.rows_loaded = valid.count()
-        summary.rows_quarantined = rejected.count()
-        summary.error_rate = round(engine.rejection_rate(summary.rows_quarantined, loaded), 6)
-        counts = _dq_counts(checked, rules, spark)
+            valid = engine.with_orphan_flag(checked.filter(F.col(ERROR_OK)), rules, spark)
+            rejected = checked.filter(~F.col(ERROR_OK))
+            summary.rows_loaded = valid.count()
+            summary.rows_quarantined = rejected.count()
+            summary.error_rate = round(engine.rejection_rate(summary.rows_quarantined, loaded), 6)
+            counts = _dq_counts(checked, rules, spark)
 
-        _ensure_table(spark, spec, contract)
-        columns = tables.table_columns(contract, spec.extra_columns)
-        valid.select(*columns).createOrReplaceTempView("silver_source")
-        spark.sql(
-            tables.merge_sql(
-                spec.table, "silver_source", key=contract.primary_key, columns=columns, allow_same_version=full
+            _ensure_table(spark, spec, contract)
+            columns = tables.table_columns(contract, spec.extra_columns)
+            valid.select(*columns).createOrReplaceTempView("silver_source")
+            spark.sql(
+                tables.merge_sql(
+                    spec.table, "silver_source", key=contract.primary_key, columns=columns, allow_same_version=full
+                )
             )
-        )
 
-        for derived in spec.derived:
-            _load_derived(spark, derived, valid, allow_same_version=full)
+            for derived in spec.derived:
+                _load_derived(spark, derived, valid, allow_same_version=full)
 
-        if summary.rows_loaded:
-            _resolve_quarantined(spark, spec, contract, valid)
-        if summary.rows_quarantined:
-            _load_quarantine(spark, spec, contract, rejected)
-        _refresh_orphans(spark, spec, contract, rules)
+            if summary.rows_loaded:
+                _resolve_quarantined(spark, spec, contract, valid)
+            if summary.rows_quarantined:
+                _load_quarantine(spark, spec, contract, rejected)
+            _refresh_orphans(spark, spec, contract, rules)
 
-        summary.failed_by_rule = _record_dq(metadata, contract, run_id, counts, rules)
-        metadata.commit_silver(
-            run_id,
-            contract.name,
-            batch_ids=[batch.batch_id for batch in batches],
-            rows_upserted=summary.rows_loaded,
-            rows_quarantined=summary.rows_quarantined,
-            rows_dropped=summary.rows_dropped,
-        )
-        summary.status = "COMMITTED"
-        metrics.record_dq(
-            entity=spec.entity,
-            counts=counts,
-            quarantine_open=engine.quarantine_open_count(spark, spec.quarantine_table),
-            severities={rule.id: rule.severity for rule in rules},
-        )
-        metrics.record_pipeline(pipeline, round(time.monotonic() - began, 3), stage="silver")
-        return summary
-    except BaseException as err:
-        metadata.fail_silver(run_id, f"{type(err).__name__}: {err}")
-        summary.status, summary.error = "FAILED", f"{type(err).__name__}: {err}"
-        raise
-    finally:
-        if "checked" in locals():
-            checked.unpersist()
+            summary.failed_by_rule = _record_dq(metadata, contract, run_id, counts, rules)
+            metadata.commit_silver(
+                run_id,
+                contract.name,
+                batch_ids=batch_ids,
+                rows_upserted=summary.rows_loaded,
+                rows_quarantined=summary.rows_quarantined,
+                rows_dropped=summary.rows_dropped,
+            )
+            summary.status = "COMMITTED"
+            metrics.record_dq(
+                entity=spec.entity,
+                counts=counts,
+                quarantine_open=engine.quarantine_open_count(spark, spec.quarantine_table),
+                severities={rule.id: rule.severity for rule in rules},
+            )
+            metrics.record_pipeline(pipeline, round(time.monotonic() - began, 3), stage="silver")
+            logs.event(log, "silver_run", **asdict(summary), batch_ids=batch_ids)
+            return summary
+        except BaseException as err:
+            metadata.fail_silver(run_id, f"{type(err).__name__}: {err}")
+            summary.status, summary.error = "FAILED", f"{type(err).__name__}: {err}"
+            logs.event(log, "silver_run", **asdict(summary), batch_ids=batch_ids, log_level=logging.ERROR)
+            raise
+        finally:
+            if "checked" in locals():
+                checked.unpersist()
 
 
 def prepare(spec: EntitySpec, raw: DataFrame) -> DataFrame:

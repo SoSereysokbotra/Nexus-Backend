@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 import time
 import uuid
@@ -37,7 +38,7 @@ from types import ModuleType
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
-from ingestion import metrics
+from ingestion import logs, metrics
 from ingestion.metadata.store import MetadataStore
 from processing.common import paths, tables
 from processing.gold import (
@@ -63,6 +64,8 @@ DATASETS: dict[str, ModuleType] = {
     "payment_delinquency": payment_delinquency,
 }
 AS_OF_PROPERTY = "snapshot-property.edl.as-of-date"
+
+log = logging.getLogger("processing.gold")
 
 
 def share(value: str) -> float:
@@ -165,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     as_of = args.as_of or datetime.now(UTC).date()
     names = list(DATASETS) if args.dataset == "all" else [args.dataset]
 
+    logs.configure()
     spark = SparkSession.builder.appName(f"edl-publish-{args.dataset}").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
 
@@ -175,41 +179,67 @@ def main(argv: list[str] | None = None) -> int:
             started_at = datetime.now(UTC)
             began = time.monotonic()
             summary, error = None, None
-            try:
-                summary = publish(
-                    DATASETS[name],
-                    spark=spark,
-                    metadata=metadata,
-                    max_error_rate=args.max_error_rate,
-                    as_of=as_of,
-                    full=args.full,
+            table_name = DATASETS[name].TABLE_NAME
+            with logs.bind(
+                pipeline=metrics.pipeline_name("gold", table_name),
+                entity=table_name,
+                run_id=args.pipeline_run_id,
+                pipeline_run_id=args.pipeline_run_id,
+            ):
+                try:
+                    summary = publish(
+                        DATASETS[name],
+                        spark=spark,
+                        metadata=metadata,
+                        max_error_rate=args.max_error_rate,
+                        as_of=as_of,
+                        full=args.full,
+                    )
+                except gate.GateError as err:
+                    failed = True
+                    error = BLOCKED_PREFIX + str(err)
+                    print(json.dumps({"dataset": name, "status": "BLOCKED", "error": str(err)}), flush=True)
+                    logs.event(
+                        log,
+                        "gold_publish",
+                        log_level=logging.WARNING,
+                        job_id=job_id,
+                        dataset=name,
+                        status="BLOCKED",
+                        error=str(err),
+                    )
+                except Exception as err:  # noqa: BLE001 - the job reports every failure the same way
+                    failed = True
+                    error = f"{type(err).__name__}: {err}"
+                    print(json.dumps({"dataset": name, "status": "FAILED", "error": error}), flush=True)
+                    logs.event(
+                        log,
+                        "gold_publish",
+                        log_level=logging.ERROR,
+                        job_id=job_id,
+                        dataset=name,
+                        status="FAILED",
+                        error=error,
+                    )
+                else:
+                    print(json.dumps(summary, default=str), flush=True)
+                    logs.event(log, "gold_publish", job_id=job_id, **summary)
+                    metrics.record_pipeline(
+                        metrics.pipeline_name("gold", str(summary["dataset"])),
+                        round(time.monotonic() - began, 3),
+                        stage="gold",
+                    )
+                metadata.record_gold_publish(
+                    outcome(
+                        name,
+                        job_id=job_id,
+                        as_of=as_of,
+                        started_at=started_at,
+                        summary=summary,
+                        error=error,
+                        pipeline_run_id=args.pipeline_run_id,
+                    )
                 )
-            except gate.GateError as err:
-                failed = True
-                error = BLOCKED_PREFIX + str(err)
-                print(json.dumps({"dataset": name, "status": "BLOCKED", "error": str(err)}), flush=True)
-            except Exception as err:  # noqa: BLE001 - the job reports every failure the same way
-                failed = True
-                error = f"{type(err).__name__}: {err}"
-                print(json.dumps({"dataset": name, "status": "FAILED", "error": error}), flush=True)
-            else:
-                print(json.dumps(summary, default=str), flush=True)
-                metrics.record_pipeline(
-                    metrics.pipeline_name("gold", str(summary["dataset"])),
-                    round(time.monotonic() - began, 3),
-                    stage="gold",
-                )
-            metadata.record_gold_publish(
-                outcome(
-                    name,
-                    job_id=job_id,
-                    as_of=as_of,
-                    started_at=started_at,
-                    summary=summary,
-                    error=error,
-                    pipeline_run_id=args.pipeline_run_id,
-                )
-            )
     spark.stop()
     return 1 if failed else 0
 

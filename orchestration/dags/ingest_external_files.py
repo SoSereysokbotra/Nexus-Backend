@@ -33,7 +33,7 @@ with make_dag(
     sensor = PythonOperator(task_id="detect_new_files", python_callable=detect_new_files)
     ingest = BashOperator(
         task_id="land_external_files",
-        bash_command=external_cmd(),
+        bash_command=external_cmd(pipeline_run_id="{{ run_id }}"),
         outlets=[bronze_asset("external.country_region")],
         **EXTRACTION,
     )

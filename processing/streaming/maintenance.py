@@ -17,13 +17,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 import time
 from datetime import UTC, datetime, timedelta
 
 from pyspark.sql import SparkSession
 
-from ingestion import metrics
+from ingestion import logs, metrics
 from processing.streaming.common import VALID_TABLE
 
 CDC_BRONZE_TABLES = (
@@ -33,6 +34,8 @@ CDC_BRONZE_TABLES = (
 TARGET_FILE_SIZE_BYTES = 134_217_728  # 128 MiB (§6.5)
 KAFKA_RETENTION_DAYS = 7
 RETENTION_DAYS = 90  # Bronze (§6.6)
+
+log = logging.getLogger("processing.streaming.maintenance")
 
 
 def drop_expired_days(spark: SparkSession, table: str, retention_days: int) -> int:
@@ -99,8 +102,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--retention-days", type=int, default=RETENTION_DAYS, help="drop whole days older than this (>= 7)"
     )
+    parser.add_argument("--pipeline-run-id", help="the orchestrator's run id, logged with each table")
     args = parser.parse_args(argv)
 
+    logs.configure()
     targets = (
         list(CDC_BRONZE_TABLES)
         if args.tables.strip() == "all"
@@ -110,10 +115,20 @@ def main(argv: list[str] | None = None) -> int:
     spark.sparkContext.setLogLevel("WARN")
     began = time.monotonic()
     for table in targets:
-        result = compact_table(
-            spark, table, where=args.where, expire_older_than_days=args.keep_days, retention_days=args.retention_days
-        )
-        print(json.dumps(result, separators=(",", ":")), flush=True)
+        with logs.bind(
+            pipeline=metrics.pipeline_name("maintenance", "bronze_cdc"),
+            entity=table.rsplit(".", 1)[-1],
+            pipeline_run_id=args.pipeline_run_id,
+        ):
+            result = compact_table(
+                spark,
+                table,
+                where=args.where,
+                expire_older_than_days=args.keep_days,
+                retention_days=args.retention_days,
+            )
+            print(json.dumps(result, separators=(",", ":")), flush=True)
+            logs.event(log, "maintenance_table", **result)
     metrics.record_pipeline(
         metrics.pipeline_name("maintenance", "bronze_cdc"),
         round(time.monotonic() - began, 3),

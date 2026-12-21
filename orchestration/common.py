@@ -109,8 +109,11 @@ def extract_cmd(
     return " ".join(parts)
 
 
-def external_cmd() -> str:
-    return f"cd {REPO} && python -m ingestion.external --all"
+def external_cmd(*, pipeline_run_id: str | None = None) -> str:
+    command = f"cd {REPO} && python -m ingestion.external --all"
+    if pipeline_run_id is not None:
+        command += f' --pipeline-run-id "{pipeline_run_id}"'
+    return command
 
 
 def spark_cmd(script: str, *args: str, role: str | None = None) -> str:

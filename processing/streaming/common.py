@@ -16,15 +16,15 @@ live Kafka streams and offline unit/replay tests share one code path:
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import sys
 import time
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING
 
+from ingestion import logs
 from ingestion.contracts import Contract
 from ingestion.metadata.store import MetadataStore
 from processing.common import paths, tables
@@ -44,8 +44,7 @@ VALID_TABLE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*){1,2
 
 def configure_logging() -> None:
     """One JSON line per event on stdout; without it Python drops everything below WARNING (§12.3)."""
-    logging.basicConfig(level=logging.WARNING, format="%(message)s", stream=sys.stdout)
-    log.setLevel(logging.INFO)
+    logs.configure(stream=sys.stdout)
 
 
 def checkpoint_path(query_name: str) -> str:
@@ -160,12 +159,7 @@ def append_bronze_once(
     """
     ensure_bronze_cdc_table(spark, table, columns, location=location)
     if epoch_committed(spark, table, query_name, stream, epoch_id):
-        log.info(
-            json.dumps(
-                {"event": "bronze_epoch_skipped", "table": table, "query": query_name, "epoch": str(epoch_id)},
-                separators=(",", ":"),
-            )
-        )
+        logs.event(log, "bronze_epoch_skipped", table=table, query=query_name, epoch=str(epoch_id))
         return False
     selected = df.select(*[name for name, _ in columns])
     if selected.isEmpty():
@@ -376,14 +370,7 @@ def latency_summary(df: DataFrame, *, event_epoch_seconds: Column, until: Column
 
 def log_batch_event(stream_name: str, epoch_id: int | str, metrics: dict) -> None:
     """Emit one structured JSON metric line per processed micro-batch (§12.3)."""
-    payload = {
-        "event": "stream_micro_batch",
-        "stream": stream_name,
-        "epoch": str(epoch_id),
-        "timestamp": datetime.now(UTC).isoformat(),
-        **metrics,
-    }
-    log.info(json.dumps(payload, separators=(",", ":"), default=str))
+    logs.event(log, "stream_micro_batch", stream=stream_name, epoch=str(epoch_id), **metrics)
 
 
 def publish_batch_metrics(

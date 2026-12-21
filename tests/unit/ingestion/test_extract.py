@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 from datetime import UTC, date, datetime, timedelta
 
 import pyarrow.parquet as pq
@@ -10,6 +11,23 @@ import pytest
 from ingestion import contracts, extract
 from ingestion.metadata.store import BatchStart
 from ingestion.sources import Window
+
+
+@pytest.fixture(autouse=True)
+def restore_root_logging():
+    """extract.main() calls logs.configure(); undo its root handler and levels after each test."""
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    levels = {name: logging.getLogger(name).level for name in ("ingestion", "processing")}
+    yield
+    for handler in list(root.handlers):
+        if getattr(handler, "_edl_json", False):
+            root.removeHandler(handler)
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    for name, value in levels.items():
+        logging.getLogger(name).setLevel(value)
+
 
 T0 = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
 NOW = datetime(2026, 12, 12, 10, 0, 0, 250000, tzinfo=UTC)

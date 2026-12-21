@@ -32,6 +32,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import sys
 import time
 from collections.abc import Iterable
@@ -40,11 +41,13 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from ingestion import contracts, metrics
+from ingestion import contracts, logs, metrics
 from ingestion.bronze import FileBatchWriter
 from ingestion.contracts import Contract, ContractError
 from ingestion.metadata.store import BatchSpec, MetadataStore
 from ingestion.objectstore import ObjectStore, S3ObjectStore
+
+log = logging.getLogger("ingestion.external")
 
 LANDING_ROOT = "external"
 ARCHIVE_ROOT = "_archive"
@@ -83,6 +86,14 @@ class FileReport:
     destination: str | None = None
     bytes: int = 0
     reason: dict[str, Any] | None = None
+
+
+def _report_event(report: FileReport) -> dict[str, Any]:
+    """Event fields for one file; keep only code, row and column from a rejection reason."""
+    fields = asdict(report)
+    if isinstance(fields.get("reason"), dict):
+        fields["reason"] = {key: fields["reason"].get(key) for key in ("code", "row", "column")}
+    return fields
 
 
 def checksum_of(data: bytes) -> str:
@@ -241,6 +252,7 @@ class ExternalFileIngestor:
         existing = self.metadata.batch(batch_id)
         if existing is not None and existing.status == "COMMITTED":
             report.destination = self._archive(contract, key, name)
+            logs.event(log, "external_file", **_report_event(report))
             return report
 
         try:
@@ -249,6 +261,7 @@ class ExternalFileIngestor:
             report.outcome = "rejected"
             report.reason = rejected.as_dict()
             report.destination = self._reject(contract, key, name, checksum, rejected)
+            logs.event(log, "external_file", **_report_event(report))
             return report
 
         report.outcome = "ingested"
@@ -280,6 +293,7 @@ class ExternalFileIngestor:
         report.rows = len(rows)
         report.bytes = writer.bytes
         report.destination = self._archive(contract, key, name)
+        logs.event(log, "external_file", **_report_event(report))
         return report
 
     # -------------------------------------------------- landing zone moves
@@ -332,10 +346,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("contracts", nargs="*", help="file contracts, e.g. external.country_region")
     parser.add_argument("--all", action="store_true", help="every contract with kind: file")
+    parser.add_argument("--pipeline-run-id", help="the orchestrator's run id, logged with each file")
     args = parser.parse_args(argv)
     if not args.contracts and not args.all:
         parser.error("name a contract or pass --all")
 
+    logs.configure()
     try:
         selected = file_contracts(args.contracts)
         if not selected:
@@ -348,7 +364,13 @@ def main(argv: list[str] | None = None) -> int:
             ingestor = ExternalFileIngestor(landing, bronze, metadata)
             for contract in selected:
                 began = time.monotonic()
-                contract_reports = ingestor.run(contract)
+                with logs.bind(
+                    pipeline=metrics.pipeline_name("external", contract.source_entity),
+                    entity=contract.source_entity,
+                    run_id=args.pipeline_run_id,
+                    pipeline_run_id=args.pipeline_run_id,
+                ):
+                    contract_reports = ingestor.run(contract)
                 per_contract.append((contract, contract_reports, round(time.monotonic() - began, 3)))
     except ContractError as exc:
         print(f"error: {exc}", file=sys.stderr)

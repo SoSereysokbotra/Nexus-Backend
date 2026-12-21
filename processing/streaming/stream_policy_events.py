@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pyspark.sql import Column, DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
-from ingestion import contracts
+from ingestion import contracts, logs, metrics
 from ingestion.contracts import Contract
 from ingestion.metadata.store import MetadataStore
 from processing.common import paths, tables
@@ -211,6 +211,39 @@ def silver_columns(contract: Contract) -> tuple[tuple[str, str], ...]:
 
 
 def process_batch(
+    raw_df: DataFrame,
+    epoch_id: int | str,
+    *,
+    stream: str,
+    query_name: str = QUERY_NAME,
+    bronze_table: str = BRONZE_TABLE,
+    silver_table: str = SILVER_TABLE,
+    quarantine_table: str = QUARANTINE_TABLE,
+    dlq_name: str = DLQ_NAME,
+    metadata_factory: Callable[[], MetadataStore] | None = MetadataStore,
+) -> dict:
+    """Bind the batch context and process one micro-batch."""
+    batch_id = common.batch_id(query_name, stream, epoch_id)
+    with logs.bind(
+        pipeline=metrics.pipeline_name("stream", query_name),
+        batch_id=batch_id,
+        entity=contracts.load("policy.policy_events").source_entity,
+        run_id=batch_id,
+    ):
+        return _process_batch(
+            raw_df,
+            epoch_id,
+            stream=stream,
+            query_name=query_name,
+            bronze_table=bronze_table,
+            silver_table=silver_table,
+            quarantine_table=quarantine_table,
+            dlq_name=dlq_name,
+            metadata_factory=metadata_factory,
+        )
+
+
+def _process_batch(
     raw_df: DataFrame,
     epoch_id: int | str,
     *,

@@ -22,7 +22,14 @@ with make_dag(
 ) as dag:
     BashOperator(
         task_id="compact_and_expire",
-        bash_command=spark_cmd("processing/streaming/maintenance.py", "--tables", "all", role="MAINTENANCE"),
+        bash_command=spark_cmd(
+            "processing/streaming/maintenance.py",
+            "--tables",
+            "all",
+            "--pipeline-run-id",
+            "'{{ run_id }}'",
+            role="MAINTENANCE",
+        ),
         pool=SPARK_POOL,
         **MAINTENANCE,
     )

@@ -17,7 +17,7 @@ import sys
 
 from pyspark.sql import SparkSession
 
-from ingestion import contracts
+from ingestion import contracts, logs
 from ingestion.metadata.store import MetadataStore
 from processing.silver import loader
 from processing.silver.specs import BUILD_ORDER, SPECS
@@ -67,8 +67,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-disabled", action="store_true", help="also build a table whose batch path is disabled (§3.3)"
     )
+    parser.add_argument("--pipeline-run-id", help="the orchestrator's run id, logged with each Silver run")
     args = parser.parse_args(argv)
 
+    logs.configure()
     names = [name.strip() for name in args.tables.split(",") if name.strip()]
     tables_to_build = parse_tables(names, allow_disabled=args.allow_disabled)
     spark = SparkSession.builder.appName("edl-build-silver").getOrCreate()
@@ -78,7 +80,13 @@ def main(argv: list[str] | None = None) -> int:
     with MetadataStore() as metadata:
         for name in tables_to_build:
             try:
-                summary = loader.build(SPECS[name], spark=spark, metadata=metadata, full=args.full)
+                summary = loader.build(
+                    SPECS[name],
+                    spark=spark,
+                    metadata=metadata,
+                    full=args.full,
+                    pipeline_run_id=args.pipeline_run_id,
+                )
             except Exception as err:  # noqa: BLE001 - one bad table must not stop the others
                 failed = True
                 print(json.dumps({"entity": name, "status": "FAILED", "error": f"{type(err).__name__}: {err}"}))

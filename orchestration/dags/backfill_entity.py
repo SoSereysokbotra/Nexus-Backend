@@ -74,6 +74,8 @@ with make_dag(
             "--tables",
             "{{ ti.xcom_pull(task_ids='validate_params')['silver_table'] }}",
             "--full",
+            "--pipeline-run-id",
+            "'{{ run_id }}'",
         ),
         **SPARK_BATCH,
     )

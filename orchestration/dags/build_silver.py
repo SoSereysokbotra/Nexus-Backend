@@ -38,7 +38,9 @@ with make_dag(
         tasks.append(
             BashOperator(
                 task_id=f"build_{table}",
-                bash_command=spark_cmd("processing/silver/build.py", "--tables", table),
+                bash_command=spark_cmd(
+                    "processing/silver/build.py", "--tables", table, "--pipeline-run-id", "'{{ run_id }}'"
+                ),
                 outlets=[Asset(f"silver/{table}")],
                 **SPARK_BATCH,
             )
