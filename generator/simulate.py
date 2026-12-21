@@ -13,12 +13,18 @@ error, or invalid request that is accepted counts as *unexpected*, and the comma
 
 API-path defects are only those the v1 APIs accept (§4.2): messy or malformed emails.
 They are logged to a manifest like the legacy path's.
+
+With ``--api-version v2`` (default v1) only the customer-service calls use /v2. v2
+validates the email with the CUS-002 rule: a bad email is expected to get a 400. It is
+counted as refused and is not recorded as a defect, because no bad row is stored. A bad
+email that v2 accepts counts as unexpected.
 """
 
 from __future__ import annotations
 
 import heapq
 import random
+import re
 import sys
 import time
 from collections import Counter
@@ -52,6 +58,9 @@ from generator.world import (
 )
 
 RECENT_COMPLETED = 2_000
+
+# Same rule as data-quality rule CUS-002 and customer-service v2 (spec §4.2, §11).
+CUS002_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class Pool:
@@ -115,6 +124,7 @@ class Stats:
     unexpected: int = 0
     idle: int = 0
     defects: int = 0
+    refused: int = 0
     manifest: str = ""
 
     def render(self) -> str:
@@ -127,6 +137,7 @@ class Stats:
             "  invalid operations rejected as expected: "
             + (", ".join(f"{k} {v}" for k, v in self.rejected_as_expected.items()) or "none"),
             f"  stale (registry out of date, skipped): {sum(self.stale.values())}",
+            f"  bad emails refused by the API: {self.refused}",
             f"  API-path defects sent: {self.defects}",
             f"  unexpected responses: {self.unexpected}",
             f"  manifest: {self.manifest}",
@@ -142,11 +153,15 @@ class Simulator:
         seed: int,
         urls: ServiceUrls | None = None,
         api_key: str | None = None,
+        api_version: str = "v1",
         out=sys.stderr,
     ):
+        if api_version not in ("v1", "v2"):
+            raise ValueError(f"api_version must be v1 or v2, not {api_version!r}")
         self.profile = profile
         self.rng = random.Random(seed)
         self.seed = seed
+        self.api_version = api_version
         self.urls = urls or ServiceUrls.from_env()
         self.http = httpx.Client(headers={"Authorization": f"ApiKey {api_key or simulator_api_key()}"}, timeout=10)
         self.out = out
@@ -328,6 +343,15 @@ class Simulator:
 
     # ---------------------------------------------------------------- customers
 
+    def _customers_url(self, customer_id: int | None = None) -> str:
+        """customer-service URL in the chosen API version (only customer calls change)."""
+        suffix = f"/{customer_id}" if customer_id is not None else ""
+        return f"{self.urls.customer}/{self.api_version}/customers{suffix}"
+
+    def _expects_refusal(self, email: str) -> bool:
+        """On v2, an email that fails the CUS-002 rule must get a 400 (no bad row stored)."""
+        return self.api_version == "v2" and CUS002_EMAIL.match(email) is None
+
     def _email(self, email: str) -> tuple[str, str | None]:
         rates = self.profile.simulate.defects
         u = self.rng.random()
@@ -361,7 +385,12 @@ class Simulator:
             "countryCode": c.country_code,
             "registrationDate": self.today().isoformat(),
         }
-        response = self._call("POST", f"{self.urls.customer}/v1/customers", json=body, expect=(201,), action="sign_up")
+        if self._expects_refusal(email):
+            response = self._call("POST", self._customers_url(), json=body, expect=(400,), action="sign_up")
+            if response is not None:
+                self.stats.refused += 1
+            return True
+        response = self._call("POST", self._customers_url(), json=body, expect=(201,), action="sign_up")
         if response is None:
             return True
         customer_id = response.json()["customerId"]
@@ -385,10 +414,21 @@ class Simulator:
             body = {"email": email}
         else:
             body = {"phone": fresh.phone or "+1 555 0100"}
+        if change == "email" and self._expects_refusal(email or ""):
+            response = self._call(
+                "PATCH",
+                self._customers_url(customer_id),
+                json=body,
+                expect=(400,),
+                action="update_customer",
+            )
+            if response is not None:
+                self.stats.refused += 1
+            return True
         if (
             self._call(
                 "PATCH",
-                f"{self.urls.customer}/v1/customers/{customer_id}",
+                self._customers_url(customer_id),
                 json=body,
                 expect=(200,),
                 action="update_customer",
@@ -406,7 +446,7 @@ class Simulator:
             if self.open_policies[customer_id] == 0:  # only customers with nothing in force
                 response = self._call(
                     "DELETE",
-                    f"{self.urls.customer}/v1/customers/{customer_id}",
+                    self._customers_url(customer_id),
                     expect=(204,),
                     action="delete_customer",
                 )

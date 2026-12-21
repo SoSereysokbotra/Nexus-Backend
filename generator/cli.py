@@ -91,6 +91,12 @@ def _parser() -> argparse.ArgumentParser:
     simulate.add_argument("--actions", type=int, default=None, help="stop after this many actions")
     simulate.add_argument("--profile", default="default")
     simulate.add_argument("--seed", type=int, default=None, help="random seed (default: from the clock)")
+    simulate.add_argument(
+        "--api-version",
+        choices=("v1", "v2"),
+        default="v1",
+        help="customer-service API version: v1 (default) or v2 (strict email validation)",
+    )
     simulate.set_defaults(handler=_simulate)
 
     calibrate_cmd = sub.add_parser("calibrate", help="fit a profile from a downloaded public dataset (§4.6.3)")
@@ -255,7 +261,11 @@ def _simulate(args: argparse.Namespace) -> int:
     load_env()
     if args.duration is None and args.actions is None:
         print("simulate: running until Ctrl+C", file=sys.stderr)
-    simulator = Simulator(load_profile(args.profile), seed=args.seed if args.seed is not None else int(time.time()))
+    simulator = Simulator(
+        load_profile(args.profile),
+        seed=args.seed if args.seed is not None else int(time.time()),
+        api_version=args.api_version,
+    )
     stats = simulator.run(rate=args.rate, duration=args.duration, actions=args.actions)
     print(stats.render())
     return 0 if stats.unexpected == 0 else 1
