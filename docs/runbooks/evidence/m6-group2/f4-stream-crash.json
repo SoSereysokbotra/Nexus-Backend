@@ -1,0 +1,33 @@
+{
+  "scenario": "F4 streaming job crash",
+  "streaming_stalled_firing_before_the_stop": false,
+  "stopped_at": "2026-12-22T04:54:42+00:00",
+  "alert_fired_seconds_after_stop": 610,
+  "changes_while_stopped": {
+    "inserted": 10,
+    "updated": 3
+  },
+  "checkpoint_before": {
+    "batch": 4,
+    "offsets": {
+      "0": 24,
+      "1": 25,
+      "2": 6
+    }
+  },
+  "checkpoint_after": {
+    "batch": 5,
+    "offsets": {
+      "0": 26,
+      "1": 30,
+      "2": 12
+    }
+  },
+  "source_vs_silver": {
+    "source_count": 41,
+    "silver_count": 41,
+    "source_checksum": "7456914eb4d311ad42f479a73322d183d456dc55ead6dcc783b9491a7515eb89"
+  },
+  "progress_age_seconds_after_120s_idle": 4.242000102996826,
+  "edl_chaos_memory_gib": 2.8
+}

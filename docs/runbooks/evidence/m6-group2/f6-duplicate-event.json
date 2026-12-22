@@ -1,0 +1,27 @@
+{
+  "scenario": "F6 duplicate CDC event",
+  "duplicated_record": {
+    "partition": 1,
+    "offset": 22,
+    "key": "{\"payment_id\":22}"
+  },
+  "deliveries_added": 2,
+  "committed_batch": 2,
+  "committed_offsets": {
+    "0": 22,
+    "1": 25,
+    "2": 5
+  },
+  "silver_checksum_before": "5021e5db99bc68809e0e3af4809b618e89c6fd67cd247a498d2b5e0a2001e559",
+  "silver_checksum_after": "5021e5db99bc68809e0e3af4809b618e89c6fd67cd247a498d2b5e0a2001e559",
+  "bronze_rows_before": 50,
+  "bronze_rows_after": 52,
+  "bronze_operations": [
+    "append"
+  ],
+  "source_vs_silver": {
+    "source_count": 30,
+    "silver_count": 30,
+    "source_checksum": "5021e5db99bc68809e0e3af4809b618e89c6fd67cd247a498d2b5e0a2001e559"
+  }
+}

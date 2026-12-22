@@ -1,0 +1,76 @@
+{
+  "scenario": "F2 Kafka broker down",
+  "started_at": "2026-12-22T04:46:51+00:00",
+  "kafka_down_seconds": 154,
+  "changes_while_down": {
+    "inserted": 10,
+    "updated": 3
+  },
+  "observed_while_down": {
+    "connector": "connector=RUNNING tasks=RUNNING",
+    "connect_log_errors": [
+      "connection to node",
+      "disconnected",
+      "timeoutexception",
+      "unknownhost"
+    ],
+    "stream_log_errors": [
+      "connection to node",
+      "timeoutexception",
+      "unknownhost"
+    ],
+    "kafka_exporter_up": [
+      0.0
+    ],
+    "slot_before": {
+      "active": true,
+      "confirmed_flush_lsn": "0/19E5840",
+      "current_wal_lsn": "0/19E9098",
+      "retained_bytes": 14424
+    },
+    "slot_while_down": {
+      "active": false,
+      "confirmed_flush_lsn": "0/19E5840",
+      "current_wal_lsn": "0/19EA818",
+      "retained_bytes": 20440
+    },
+    "alerts_while_down": {
+      "StreamingStalled": false,
+      "ConsumerLagHigh": false
+    },
+    "connector_states_after_kafka_returned": [
+      "connector=RUNNING tasks=RUNNING"
+    ]
+  },
+  "connector_recovered_without_restart": true,
+  "connector_restart_reason": null,
+  "connector_resumed_seconds_after_kafka_returned": 15,
+  "topic_offset_delta": 30,
+  "committed_batch": 1,
+  "committed_offsets": {
+    "0": 22,
+    "1": 23,
+    "2": 5
+  },
+  "end_offsets": {
+    "0": 22,
+    "1": 23,
+    "2": 5
+  },
+  "slot_after": {
+    "active": true,
+    "confirmed_flush_lsn": "0/19E5840",
+    "current_wal_lsn": "0/19EA980",
+    "retained_bytes": 20800
+  },
+  "source_vs_silver": {
+    "source_count": 30,
+    "silver_count": 30,
+    "source_checksum": "5021e5db99bc68809e0e3af4809b618e89c6fd67cd247a498d2b5e0a2001e559"
+  },
+  "alerts_after": {
+    "StreamingStalled": false,
+    "ConsumerLagHigh": false
+  },
+  "edl_chaos_memory_gib": 2.8
+}

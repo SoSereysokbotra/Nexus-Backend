@@ -23,9 +23,10 @@ The DAG restarts an unhealthy stream once automatically. To do it by hand from t
 # restart the Spark stream container
 docker restart edl-stream-payments-cdc-1     # or edl-stream-policy-events-1
 
-# restart the Debezium connector through Kafka Connect
-curl -X POST "http://localhost:8083/connectors/payments-cdc/restart?includeTasks=true&onlyFailed=false"
-curl -X POST "http://localhost:8083/connectors/policy-outbox/restart?includeTasks=true&onlyFailed=false"
+# restart the Debezium connector through Kafka Connect (its REST API is on host port 8086;
+# 8083 on the host is payment-service)
+curl -X POST "http://127.0.0.1:8086/connectors/payments-cdc/restart?includeTasks=true&onlyFailed=false"
+curl -X POST "http://127.0.0.1:8086/connectors/policy-outbox/restart?includeTasks=true&onlyFailed=false"
 ```
 
 Do not run `docker compose up` from inside the Airflow container: bind mounts resolve against the Airflow container filesystem. The health check uses `docker compose ps -a -q` and `docker restart` for that reason.
@@ -56,3 +57,50 @@ Rehearsed on 2026-12-16 (times in UTC), with the scheduled DAG doing the recover
 
 An earlier run, at 12:35, reported a failure although its restart had worked: it checked again at once,
 while the connector was still restarting. The check now waits up to 120 seconds for the recovery.
+
+## Chaos test result: F4 stream crash (M6, 2026-12-22)
+
+Run in the disposable `edl-chaos` Compose project only
+(`tests/chaos/test_m6_group2a.py::test_f4_stream_job_crash`, marker `chaos`). Airflow was not
+running, so this tests the alert and the restart, not the health-check DAG (the M5 rehearsal above
+covers the DAG).
+
+| Check | Result |
+|---|---|
+| Crash | `stream-payments-cdc` stopped at 04:54:42 UTC; 10 payments inserted and 3 completed meanwhile |
+| Kafka keeps the events | All 13 changes published; the checkpoint stayed at micro-batch 4 |
+| Alert | `StreamingStalled` (critical) fired 610 s after the stop (300 s of no progress, plus `for: 5m`); evidence `streaming-stalled-alert.txt` |
+| Restart | `docker compose start stream-payments-cdc`; the stream resumed from its checkpoint and committed micro-batch 5 up to the topic's end offsets |
+| Alert cleared | `StreamingStalled` resolved after the restart |
+| Data | Source and Silver: 41 rows each, same checksum; no lost row, no duplicate |
+| Idle stream | 120 s after the catch-up, with no new data, the last progress report was 4 s old |
+
+**Fixed by this test:** before the fix, an idle stream stopped reporting progress. Spark 3.5+ reports
+an idle query with `onQueryIdle`, not a progress event, and the listener ignored it. In the first
+run the last progress was 205 s old after 2 minutes of idle, so `StreamingStalled` would have fired
+on a quiet, healthy stream within about 10 minutes. The listener now pushes the progress time
+(and lag 0) on idle too (`processing/streaming/common.py`, `ingestion/metrics.record_stream_idle`).
+
+Result: **PASSED**. Evidence: `docs/runbooks/evidence/m6-group2/f4-stream-crash.json`.
+
+## F6: duplicate events
+
+**Scenario:** the same CDC event arrives more than once. This is normal with at-least-once delivery,
+for example after a broker or connector restart (F2 saw 30 records for 13 changes).
+**Expected behaviour:** Bronze keeps every delivery (append-only); Silver does not change, because
+its `MERGE` only applies an event with a higher LSN (`_source_version`) than the row has.
+**Recovery:** none needed.
+
+### Chaos test result (M6, 2026-12-22)
+
+`tests/chaos/test_m6_group2a.py::test_f6_duplicate_cdc_event` read one real Debezium event
+(payment 22, partition 1, offset 22) and sent it twice more to the same topic and partition.
+
+| Check | Result |
+|---|---|
+| Kafka | The topic grew by exactly 2; both copies in the same partition |
+| Bronze | 50 → 52 rows; only `append` snapshots |
+| Silver | Checksum unchanged (`5021e5db…e559`); source and Silver 30 rows each, equal |
+| DLQ | Unchanged: a duplicate is not a malformed event |
+
+Result: **PASSED**. Evidence: `docs/runbooks/evidence/m6-group2/f6-duplicate-event.json`.

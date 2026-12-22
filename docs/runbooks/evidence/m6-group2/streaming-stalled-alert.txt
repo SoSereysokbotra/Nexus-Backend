@@ -1,0 +1,7 @@
+captured_at_utc: 2026-12-22T05:04:52+00:00
+alert_name: StreamingStalled
+state: firing
+active_at: 2026-12-22T04:59:32.753926343Z
+value: 6.027530000209808e+02
+labels: {"alertname": "StreamingStalled", "job": "edl_stream_progress", "severity": "critical", "stream": "stream_payments_cdc"}
+context: F4: stream-payments-cdc stopped at 2026-12-22T04:54:42+00:00 in edl-chaos; 13 changes waiting in Kafka; the alert fired 610 s after the stop

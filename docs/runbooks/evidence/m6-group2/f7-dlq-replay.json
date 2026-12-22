@@ -1,0 +1,100 @@
+{
+  "scenario": "F7 malformed CDC event, DLQ and one replay",
+  "poison": {
+    "payment_id": 9000001,
+    "error_reason": "invalid_contract_column_type",
+    "record_id": "stream=f6c20516-47d7-4020-87a1-c120323c739e/epoch=3/partition=0/offset=22"
+  },
+  "dlq_records_logged_by_the_stream": 1,
+  "valid_change_after_the_poison": 31,
+  "replay_headers": [
+    [
+      "edl.replay.record_id",
+      "stream=f6c20516-47d7-4020-87a1-c120323c739e/epoch=3/partition=0/offset=22"
+    ],
+    [
+      "edl.replay.dlq",
+      "payments_cdc"
+    ],
+    [
+      "edl.replay.source_topic",
+      "nexus.payment_db.public.payments"
+    ],
+    [
+      "edl.replay.source_partition",
+      "0"
+    ],
+    [
+      "edl.replay.source_offset",
+      "22"
+    ],
+    [
+      "edl.replay.source_error_reason",
+      "invalid_contract_column_type"
+    ],
+    [
+      "edl.replay.source_batch_id",
+      "stream_payments_cdc:f6c20516:3"
+    ],
+    [
+      "edl.replay.original_sha256",
+      "99c28321d7c9f83813bb8ad9404bfbc5f539a849b40ac00e9b80ab7b9bd1e23e"
+    ],
+    [
+      "edl.replay.corrected_sha256",
+      "7006d402d84897179d7ffc2dc62ca4cd08e6ef53ba8fc4c4993f57347e0f1cea"
+    ],
+    [
+      "edl.replay.replayed_at",
+      "2026-12-22T04:53:35+00:00"
+    ],
+    [
+      "edl.replay.attempt",
+      "1"
+    ]
+  ],
+  "second_replay": "refused (exit 2, already replayed); no record sent",
+  "ledger": {
+    "record_id": "stream=f6c20516-47d7-4020-87a1-c120323c739e/epoch=3/partition=0/offset=22",
+    "dlq_name": "payments_cdc",
+    "stream": "f6c20516-47d7-4020-87a1-c120323c739e",
+    "epoch": "3",
+    "partition": 0,
+    "offset": 22,
+    "original_topic": "nexus.payment_db.public.payments",
+    "original_error_reason": "invalid_contract_column_type",
+    "original_payload_sha256": "99c28321d7c9f83813bb8ad9404bfbc5f539a849b40ac00e9b80ab7b9bd1e23e",
+    "corrected_payload_sha256": "7006d402d84897179d7ffc2dc62ca4cd08e6ef53ba8fc4c4993f57347e0f1cea",
+    "replayed_at": "2026-12-22T04:53:35.219743+00:00",
+    "headers_json": "[[\"edl.replay.record_id\",\"stream=f6c20516-47d7-4020-87a1-c120323c739e/epoch=3/partition=0/offset=22\"],[\"edl.replay.dlq\",\"payments_cdc\"],[\"edl.replay.source_topic\",\"nexus.payment_db.public.payments\"],[\"edl.replay.source_partition\",\"0\"],[\"edl.replay.source_offset\",\"22\"],[\"edl.replay.source_error_reason\",\"invalid_contract_column_type\"],[\"edl.replay.source_batch_id\",\"stream_payments_cdc:f6c20516:3\"],[\"edl.replay.original_sha256\",\"99c28321d7c9f83813bb8ad9404bfbc5f539a849b40ac00e9b80ab7b9bd1e23e\"],[\"edl.replay.corrected_sha256\",\"7006d402d84897179d7ffc2dc62ca4cd08e6ef53ba8fc4c4993f57347e0f1cea\"],[\"edl.replay.replayed_at\",\"2026-12-22T04:53:35+00:00\"],[\"edl.replay.attempt\",\"1\"]]"
+  },
+  "silver_row_after_replay": {
+    "payment_id": 9000001,
+    "policy_id": 1,
+    "customer_id": 1,
+    "amount": "25.00",
+    "currency": "USD",
+    "due_date": "2027-01-01",
+    "payment_date": null,
+    "method": "CARD",
+    "status": "PENDING",
+    "created_at": "2026-12-22T00:00:00.000000+00:00",
+    "updated_at": "2026-12-22T00:00:00.000000+00:00",
+    "_source_version": 7000001,
+    "_is_deleted": false
+  },
+  "bronze_rows_for_the_payment": {
+    "9000001": 1
+  },
+  "committed_batch": 4,
+  "committed_offsets": {
+    "0": 24,
+    "1": 25,
+    "2": 6
+  },
+  "source_vs_silver": {
+    "source_count": 31,
+    "silver_count": 31,
+    "source_checksum": "3ae8a2b337cc8af41deeef487e655af19df2268560a76146099571d753d7d340"
+  }
+}
