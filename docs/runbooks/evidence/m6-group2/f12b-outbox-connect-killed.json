@@ -1,0 +1,37 @@
+{
+  "scenario": "F12b outbox delivery interrupted: Kafka Connect killed (SIGKILL) after a burst",
+  "started_at": "2026-12-22T08:41:43+00:00",
+  "kafka_connect_down_seconds": 3,
+  "policies_sold": {
+    "burst_before_kill": 15,
+    "while_down": 10
+  },
+  "outbox_rows": 25,
+  "delivered_before_kill": 15,
+  "recovery": {
+    "connector_states": [
+      "unreachable (RemoteProtocolError)",
+      "connector=RUNNING tasks=RUNNING"
+    ],
+    "recovered_without_restart": true,
+    "restart_reason": null,
+    "resumed_seconds": 12
+  },
+  "topic_records_added": 47,
+  "events_in_kafka_more_than_once": 15,
+  "max_copies_in_kafka": 2,
+  "silver": {
+    "silver_events": 37,
+    "outbox_events": 37
+  },
+  "quarantine_count": 0,
+  "stream_checkpoint": {
+    "batch": 2,
+    "offsets": {
+      "0": 27,
+      "1": 24,
+      "2": 8
+    }
+  },
+  "edl_chaos_memory_gib": 2.73
+}

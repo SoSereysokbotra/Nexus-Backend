@@ -1,0 +1,145 @@
+{
+  "scenario": "F3 replication slot holds WAL while Debezium is stopped",
+  "started_at": "2026-12-22T08:29:26+00:00",
+  "kafka_connect_stopped_seconds": 337,
+  "changes_while_stopped": {
+    "inserted": 10,
+    "updated": 3
+  },
+  "wal_written_with": "9 steps of 8 WAL switches in chaos_wal_filler",
+  "observed": {
+    "max_slot_wal_keep_size": "-1",
+    "disk_before": {
+      "total_bytes": 1081101176832,
+      "free_bytes": 950985740288,
+      "pg_wal_bytes": 16789504
+    },
+    "slot_before": {
+      "active": true,
+      "confirmed_flush_lsn": "0/19E9368",
+      "current_wal_lsn": "0/19E94C0",
+      "retained_bytes": 344,
+      "retained_from_restart_bytes": 15160,
+      "wal_status": "reserved"
+    },
+    "exporter_wal_before": 15160.0,
+    "wal_steps": [
+      {
+        "retained_from_restart_bytes": 6448,
+        "pg_wal_bytes": 16789504,
+        "free_bytes": 950985326592
+      },
+      {
+        "retained_from_restart_bytes": 123826800,
+        "pg_wal_bytes": 151007232,
+        "free_bytes": 950851063808
+      },
+      {
+        "retained_from_restart_bytes": 258042776,
+        "pg_wal_bytes": 285224960,
+        "free_bytes": 950716813312
+      },
+      {
+        "retained_from_restart_bytes": 392260504,
+        "pg_wal_bytes": 419442688,
+        "free_bytes": 950582595584
+      },
+      {
+        "retained_from_restart_bytes": 526478232,
+        "pg_wal_bytes": 553660416,
+        "free_bytes": 950448410624
+      },
+      {
+        "retained_from_restart_bytes": 660695960,
+        "pg_wal_bytes": 687878144,
+        "free_bytes": 950314205184
+      },
+      {
+        "retained_from_restart_bytes": 794913688,
+        "pg_wal_bytes": 822095872,
+        "free_bytes": 950179987456
+      },
+      {
+        "retained_from_restart_bytes": 929131416,
+        "pg_wal_bytes": 956313600,
+        "free_bytes": 950045605888
+      },
+      {
+        "retained_from_restart_bytes": 1063349144,
+        "pg_wal_bytes": 1090531328,
+        "free_bytes": 949911355392
+      },
+      {
+        "retained_from_restart_bytes": 1197566872,
+        "pg_wal_bytes": 1224749056,
+        "free_bytes": 949777133568
+      }
+    ],
+    "slot_while_stopped": {
+      "active": false,
+      "confirmed_flush_lsn": "0/19E9618",
+      "current_wal_lsn": "0/49000108",
+      "retained_bytes": 1197566704,
+      "retained_from_restart_bytes": 1197567048,
+      "wal_status": "extended"
+    },
+    "exporter_wal_at_alert": 1197592904.0,
+    "streaming_stalled_firing": false,
+    "connector_states_after_start": [
+      "unreachable (RemoteProtocolError)",
+      "connector=RUNNING tasks=RUNNING"
+    ]
+  },
+  "alert": {
+    "name": "ReplicationSlotWALHigh",
+    "active_at": "2026-12-22T08:29:47.753926343Z",
+    "fired_seconds_after_wal_target": 328
+  },
+  "connector_recovered_without_restart": true,
+  "connector_restart_reason": null,
+  "connector_resumed_seconds_after_start": 23,
+  "slot_drained_seconds_after_start": 133,
+  "slot_after": {
+    "active": true,
+    "confirmed_flush_lsn": "0/49008C10",
+    "current_wal_lsn": "0/49008CD8",
+    "retained_bytes": 200,
+    "retained_from_restart_bytes": 744,
+    "wal_status": "reserved"
+  },
+  "pg_wal_bytes": {
+    "peak": 1224749056,
+    "after_drain": 1224749056
+  },
+  "topic_offsets": {
+    "before": {
+      "0": 9,
+      "1": 9,
+      "2": 2
+    },
+    "after": {
+      "0": 15,
+      "1": 15,
+      "2": 3
+    },
+    "delta": 13
+  },
+  "stream_checkpoint": {
+    "batch": 1,
+    "offsets": {
+      "0": 15,
+      "1": 15,
+      "2": 3
+    }
+  },
+  "source_vs_silver": {
+    "source_count": 30,
+    "silver_count": 30,
+    "source_checksum": "128daed00c6d860b631b26f5dfbd64e74cf0890e36d9cae2cc883afc843f2b5a"
+  },
+  "dlq_entries": {
+    "before": 0,
+    "after": 0
+  },
+  "edl_chaos_memory_gib": 2.75
+}

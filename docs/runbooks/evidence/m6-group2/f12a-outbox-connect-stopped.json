@@ -1,0 +1,40 @@
+{
+  "scenario": "F12a outbox delivery paused: Kafka Connect stopped while policies are sold",
+  "started_at": "2026-12-22T08:40:31+00:00",
+  "kafka_connect_stopped_seconds": 4,
+  "outbox_rows_while_stopped": 7,
+  "event_types": {
+    "PolicyCreated": 5,
+    "PolicyActivated": 2
+  },
+  "published_while_stopped": 0,
+  "recovery": {
+    "connector_states": [
+      "unreachable (RemoteProtocolError)",
+      "connector=RUNNING tasks=RUNNING"
+    ],
+    "recovered_without_restart": true,
+    "restart_reason": null,
+    "resumed_seconds": 12
+  },
+  "kafka_records_per_new_event": [
+    [
+      1,
+      7
+    ]
+  ],
+  "silver": {
+    "silver_events": 12,
+    "outbox_events": 12
+  },
+  "quarantine_count": 0,
+  "stream_checkpoint": {
+    "batch": 1,
+    "offsets": {
+      "0": 5,
+      "1": 4,
+      "2": 3
+    }
+  },
+  "edl_chaos_memory_gib": 2.62
+}

@@ -1,0 +1,7 @@
+captured_at_utc: 2026-12-22T08:35:03+00:00
+alert_name: ReplicationSlotWALHigh
+state: firing
+active_at: 2026-12-22T08:29:47.753926343Z
+value: 1.197592904e+09
+labels: {"alertname": "ReplicationSlotWALHigh", "database": "payment_db", "exported_database": "payment_db", "instance": "postgres-exporter-payment:9187", "job": "postgres-exporter", "severity": "critical", "slot_name": "debezium_payments_slot"}
+context: M6 F3: Kafka Connect stopped, slot holds > 1 GB WAL (edl-chaos)
