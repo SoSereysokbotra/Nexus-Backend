@@ -1381,6 +1381,7 @@ Both jobs run on every push. Python integration tests and the object-store confo
 |---|---|---|
 | `python` | every push, pull request and manual run | `uv sync --locked`; `ruff check`; `ruff format --check`; `mypy`; `scripts/check_storage_portability.py` (§15.4.1); `pytest` (unit and contract tests) with a coverage report |
 | `java` | every push: `./mvnw -B -ntp test`. Pull requests and manual runs: `verify` | With `verify` also `scripts/check_openapi_contracts.py` and `docker compose --profile apps build`; test reports are kept as an artifact on failure |
+| `e2e` (`e2e.yml`, M6) | nightly (02:00 UTC) and manual runs | `scripts/run_e2e.py`: in its own Compose project, from empty volumes, `seed --size small`, Bronze, Silver and Gold (each Spark job in local mode); then `tests/integration/gold` (reconciliation), `test_defect_manifest.py` (DQ against the manifest) and `tests/e2e` (Silver and Gold rebuilt with `--full`, every table's row count and checksum unchanged, §10.1); `down -v` always |
 | `integration` | pull requests and manual runs | The README quick start on a clean runner (identities, `lake` + `apps` up, buckets, `platform_meta` migration, `seed --size small`, 30 s of `simulate`, `extract --all`), then **every** test (`-m "integration or not integration"`) with `--cov-fail-under=80` on `ingestion/`; container logs on failure; `down -v` always |
 
 - **Where the coverage gate runs.** The ≥ 80% target for `ingestion/` is enforced in the `integration` job, where unit and integration tests run together. The source readers, the object store and the metadata store are I/O code that only real databases exercise: unit tests alone reach about 70% and the combined run about 85% (M1). The NiFi proof of concept (`ingestion/nifi/`, ADR-026) is left out of the count: most of it needs a running NiFi.
@@ -1863,7 +1864,7 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - [ ] Seven Grafana dashboards provisioned as code.
 - [x] All thirteen failure scenarios executed, with outcomes recorded in `docs/runbooks/`. *Done in M6 (2026-12-22), chaos groups 1–4 in `tests/chaos/`.*
 - [ ] Data API: `/v1/customers/{id}/360` p95 measured on warm and cold cache and reported; the `analyst` role never receives unmasked PII (test); every PII access appears in the audit log.
-- [ ] Coverage ≥ 80% on the target packages; E2E suite green.
+- [ ] Coverage ≥ 80% on the target packages; E2E suite green. *E2E part done in M6 (2026-12-22): `scripts/run_e2e.py` passed locally, 9 tests in 9.3 min, at most 2.1 GiB: the seven reconciliation tests, the DQ manifest test, and a rebuild of Silver and Gold that left all 16 tables' row counts and checksums unchanged (`quarantined_at` aside: it records the last write, by design). Coverage on the target packages still open.*
 - [ ] A demo script exists that shows a live CDC event moving from Postgres to Gold, plus a recovery from a failure, in under 10 minutes.
 - [ ] Superset (`bi` profile) shows the example dashboard after a fresh start; the `superset` Trino user is refused on Silver and Bronze (test); the `analyst` login cannot change the database connection or datasets.
 
