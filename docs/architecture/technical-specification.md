@@ -1859,9 +1859,9 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - Apache Superset for self-service BI on Gold (after monitoring; v0.26): its own `bi` compose profile and metadata database; connects to Trino as the user `superset`, which `infrastructure/trino/rules.json` allows `SELECT` on `lake.gold` only. Trino has no authentication on the laptop, so the user name is declared by the client: the rule prevents mistakes, not attacks. Two logins from `.env`: `admin`, and `analyst` with a read-only role (view dashboards and explore Gold; no database, dataset or user administration). One example dashboard (revenue and claims) is exported to `infrastructure/superset/` and imported at start. Host port on 127.0.0.1 only; memory measured and recorded in §15.2; it is not run together with `streaming` and `spark`.
 
 **Acceptance criteria**
-- [ ] Every alert in Section 12.2 is triggered at least once by a test or chaos scenario, with a screenshot or log as evidence.
+- [x] Every alert in Section 12.2 is triggered at least once by a test or chaos scenario, with a screenshot or log as evidence. *Done in M6: 11 of 15 fired live in `edl-chaos`; `PipelineStale`, `PipelineSlow`, `ConsumerLagHigh` and `JvmMemoryHigh` by promtool rule tests only (table in `rb-monitoring.md`).*
 - [ ] Seven Grafana dashboards provisioned as code.
-- [ ] All thirteen failure scenarios executed, with outcomes recorded in `docs/runbooks/`.
+- [x] All thirteen failure scenarios executed, with outcomes recorded in `docs/runbooks/`. *Done in M6 (2026-12-22), chaos groups 1–4 in `tests/chaos/`.*
 - [ ] Data API: `/v1/customers/{id}/360` p95 measured on warm and cold cache and reported; the `analyst` role never receives unmasked PII (test); every PII access appears in the audit log.
 - [ ] Coverage ≥ 80% on the target packages; E2E suite green.
 - [ ] A demo script exists that shows a live CDC event moving from Postgres to Gold, plus a recovery from a failure, in under 10 minutes.
