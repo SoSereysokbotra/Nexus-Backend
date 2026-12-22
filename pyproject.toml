@@ -66,7 +66,9 @@ warn_unused_ignores = true
 files = ["generator", "ingestion", "orchestration", "processing", "scripts"]
 
 [tool.coverage.run]
-source = ["ingestion"]
+# The two coverage targets of spec §14. Each has its own 80% gate in CI: processing/common in
+# the python job (unit tests with the spark group), ingestion in the integration job.
+source = ["ingestion", "processing/common"]
 # The NiFi proof of concept needs a running NiFi and is not part of the pipeline (ADR-026).
 omit = ["ingestion/nifi/*"]
 branch = true

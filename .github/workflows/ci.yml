@@ -27,8 +27,13 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
       - name: Install the locked environment
-        run: uv sync --locked
+        # The spark group brings PySpark for the unit tests of Spark code (local SparkSession, §14).
+        run: uv sync --locked --group spark
       - name: Lint
         run: uv run ruff check --output-format github
       - name: Format
@@ -39,6 +44,8 @@ jobs:
         run: uv run python scripts/check_storage_portability.py
       - name: Unit and contract tests
         run: uv run pytest --cov --cov-report=term
+      - name: Coverage gate for processing/common (>= 80%, §14)
+        run: uv run coverage report --include="processing/common/*" --fail-under=80
 
   java:
     name: Java (services)
@@ -139,9 +146,12 @@ jobs:
         run: |
           uv run python -m generator simulate --duration 20
           uv run python -m ingestion.extract --all
-      - name: Object store, sources, generator and live ingestion tests + coverage gate (>= 80%, §14)
+      - name: Object store, sources, generator and live ingestion tests
         run: |
-          uv run pytest -m integration tests/integration/object_store tests/integration/sources tests/integration/generator tests/integration/ingestion --cov --cov-append --cov-report=term --cov-fail-under=80
+          uv run pytest -m integration tests/integration/object_store tests/integration/sources tests/integration/generator tests/integration/ingestion --cov --cov-append --cov-report=term
+      - name: Coverage gate for ingestion (>= 80%, §14)
+        # Only here: the source readers and the stores are I/O code that only real databases exercise.
+        run: uv run coverage report --include="ingestion/*" --fail-under=80
       - name: Container state and logs
         if: failure()
         run: |
