@@ -1,0 +1,75 @@
+{
+  "ran_at": "2026-12-22T13:16:53+00:00",
+  "project": "edl-demo",
+  "first_payment": {
+    "payment_id": 157161,
+    "amount": "24.26",
+    "policy_type": "HOME"
+  },
+  "second_payment": {
+    "payment_id": 157078,
+    "amount": "333.00",
+    "policy_type": "HOME"
+  },
+  "gold_first_type": {
+    "before": [
+      1677,
+      "296586.49"
+    ],
+    "after": [
+      1678,
+      "296610.75"
+    ]
+  },
+  "gold_second_type": {
+    "before": [
+      1678,
+      "296610.75"
+    ],
+    "after": [
+      1679,
+      "296943.75"
+    ]
+  },
+  "bronze_events_first": [
+    [
+      "r",
+      "PENDING",
+      "87795088",
+      "0",
+      "52414"
+    ],
+    [
+      "u",
+      "COMPLETED",
+      "87870672",
+      "0",
+      "52496"
+    ]
+  ],
+  "bronze_events_second": [
+    [
+      "r",
+      "PENDING",
+      "87795088",
+      "2",
+      "52651"
+    ],
+    [
+      "u",
+      "COMPLETED",
+      "87923248",
+      "2",
+      "52749"
+    ]
+  ],
+  "timings": {
+    "postgres_to_silver_s": 29.7,
+    "gold_build_1_s": 42.1,
+    "postgres_to_gold_s": 73.0,
+    "restart_to_silver_s": 45.1,
+    "gold_build_2_s": 36.0,
+    "total_s": 188.4
+  },
+  "memory_gib_at_end": 3.46
+}

@@ -114,6 +114,10 @@ docker compose logs -f stream-payments-cdc-1   # one JSON line per micro-batch
 docker compose stop stream-payments-cdc
 ```
 
+To show the platform to someone, follow [docs/runbooks/demo.md](docs/runbooks/demo.md): `uv run scripts/demo.py prepare`
+(about 8 minutes, in its own `edl-demo` project), then `uv run scripts/demo.py run --pause` (a payment from Postgres
+to Gold, a stream crash and its recovery, in about 4 minutes), and `uv run scripts/demo.py down`.
+
 To run the monitoring stack (M6; spec §12), put `GRAFANA_ADMIN_PASSWORD` in `.env` and start the `monitoring` profile:
 
 ```bash

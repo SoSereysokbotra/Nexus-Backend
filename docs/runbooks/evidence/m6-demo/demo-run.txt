@@ -1,0 +1,45 @@
+
+=== Act 1: a payment the customer has not paid yet
+    One row, seen in the source, in Silver and in Gold.
+[00:01] Postgres payment_db.payments  id 157161: PENDING, 24.26, policy type HOME
+[00:01] Silver silver.payments         id 157161: PENDING
+[00:02] Gold   gold.monthly_revenue_v2 2026-12-01 HOME: 1677 payments, gross 296586.49
+
+=== Act 2: the customer pays
+    POST /v1/payments/{id}/complete: one committed change in Postgres.
+[00:02] Payment service answered 200: status COMPLETED, paymentDate 2026-12-22T13:13:45.352261Z
+[00:02] Postgres now: COMPLETED, payment_date 2026-12-22 13:13:45.352261+00:00
+
+=== Act 3: CDC carries it to Silver
+    Debezium reads the WAL, Kafka holds the event, Spark merges it.
+[00:32] Silver now: COMPLETED, payment_date 2026-12-22 13:13:45.352261+00:00, after 29.7 s
+[00:32] Bronze bronze.payments_cdc: 2 events for id 157161 (op, status, LSN, partition, offset):
+[00:32]   ['r', 'PENDING', 87795088, 0, 52414]
+[00:32]   ['u', 'COMPLETED', 87870672, 0, 52496]
+
+=== Act 4: Gold publishes it
+    The Gold build recomputes this month of gold.monthly_revenue_v2.
+[01:15] Gold   2026-12-01 HOME: 1678 payments, gross 296610.75 (built in 42.1 s)
+[01:15] Change: +1 payment, +24.26 (the payment was 24.26)
+[01:17] memory after Gold: 3.43 GiB in edl-demo (stop above 5.5 GiB)
+
+=== Act 5: the stream crashes (F4)
+    docker kill: the Spark job dies; Postgres and Kafka keep working.
+[01:19] killed stream-payments-cdc; running now: False
+[01:21] second payment 157078 (333.00, HOME) is COMPLETED in Postgres
+[01:25] Kafka has it: end offsets {0: 52497, 1: 52134, 2: 52749} -> {0: 52497, 1: 52134, 2: 52750}
+[01:45] Silver after 20 s more: still PENDING (nobody is reading Kafka)
+
+=== Act 6: recovery
+    rb-streaming-restart.md: `docker restart` the stream; it resumes from its checkpoint.
+[01:46] restarted stream-payments-cdc after 27 s down
+[02:32] Silver: COMPLETED, 45.1 s after the restart
+[02:32] no duplicate: 1 Silver row and 1 update event in Bronze for id 157078
+
+=== Act 7: Gold again
+    The payment made while the stream was down is in this month's revenue too.
+[03:08] Gold   2026-12-01 HOME: 1679 payments, gross 296943.75 (built in 36.0 s)
+[03:08] Change: +1 payment, +333.00 (the payment was 333.00)
+[03:10] memory at the end: 3.46 GiB in edl-demo (stop above 5.5 GiB)
+[03:10] DEMO PASSED in 3.1 min
+[03:10] wrote docs\runbooks\evidence\m6-demo\demo-run.json

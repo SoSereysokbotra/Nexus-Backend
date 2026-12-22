@@ -1,0 +1,15 @@
+[00:08] build the images (cached after the first time)
+[00:25] start the object store and the metadata database
+[00:33] start the four sources and their services, seed them, extract to Bronze
+[01:38] memory after the seed: 0.64 GiB in edl-demo (stop above 5.5 GiB)
+[01:38] build Silver and Gold (as of 2026-12-22)
+[04:26] cut payments over to CDC (spec 3.3) and start Debezium, Kafka and the stream
+[05:55] memory with the stream and Trino: 3.77 GiB in edl-demo (stop above 5.5 GiB)
+[05:55] wait until the stream has carried Debezium's snapshot into Silver
+[06:02]   0 of 157,377 payments carry a CDC version
+[06:23]   49,999 of 157,377 payments carry a CDC version
+[06:44]   49,999 of 157,377 payments carry a CDC version
+[07:06]   99,997 of 157,377 payments carry a CDC version
+[07:27]   157,377 of 157,377 payments carry a CDC version
+[07:55] memory ready: 3.93 GiB in edl-demo (stop above 5.5 GiB)
+[07:55] ready: start the demo with `uv run scripts/demo.py run` (with the same --s3-port, if any)
