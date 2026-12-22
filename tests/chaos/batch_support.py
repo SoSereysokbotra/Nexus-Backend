@@ -11,6 +11,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from chaos_support import (
@@ -237,3 +238,18 @@ def policy_superuser(env: dict[str, str]):
         autocommit=True,
         connect_timeout=5,
     )
+
+
+# ------------------------------------------------------------------ a bad deploy (F10)
+
+
+def bad_policies_specs(directory: Path) -> Path:
+    """A copy of specs.py whose policies step lower-cases status: a plausible bad deploy."""
+    source = (REPO_ROOT / "processing" / "silver" / "specs.py").read_text(encoding="utf-8")
+    start = source.index("def policies(")
+    good = 'F.upper(F.trim("status")).alias("status")'
+    position = source.index(good, start)
+    bad = source[:position] + 'F.lower(F.trim("status")).alias("status")' + source[position + len(good) :]
+    path = directory / "specs.py"
+    path.write_text(bad, encoding="utf-8")
+    return path

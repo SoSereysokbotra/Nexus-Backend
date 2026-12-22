@@ -151,18 +151,6 @@ def test_f5_silver_job_killed_mid_write(chaos_env: dict[str, str]) -> None:
 # ---------------------------------------------------------------------------------------- F10
 
 
-def _bad_specs(directory: Path) -> Path:
-    """A copy of specs.py whose policies step lower-cases status: a plausible bad deploy."""
-    source = (REPO_ROOT / "processing" / "silver" / "specs.py").read_text(encoding="utf-8")
-    start = source.index("def policies(")
-    good = 'F.upper(F.trim("status")).alias("status")'
-    position = source.index(good, start)
-    bad = source[:position] + 'F.lower(F.trim("status")).alias("status")' + source[position + len(good) :]
-    path = directory / "specs.py"
-    path.write_text(bad, encoding="utf-8")
-    return path
-
-
 def test_f10_bad_transformation_is_blocked_by_the_gold_gate(chaos_env: dict[str, str]) -> None:
     env = chaos_env
     started = datetime.now(UTC)
@@ -175,7 +163,7 @@ def test_f10_bad_transformation_is_blocked_by_the_gold_gate(chaos_env: dict[str,
 
     workdir = Path(tempfile.mkdtemp(prefix="edl-chaos-f10-"))
     try:
-        bad_specs = _bad_specs(workdir)
+        bad_specs = bs.bad_policies_specs(workdir)
         mount = [(bad_specs.as_posix(), "/opt/edl/processing/silver/specs.py")]
         code, lines, err = bs.silver_build(env, P, "policies", full=True, mounts=mount)
         assert code == 0, err
