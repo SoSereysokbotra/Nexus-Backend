@@ -144,6 +144,41 @@ GROUP3_PORT_VARS: dict[str, int] = {
 }
 
 
+# Group 4 F13 (Data API without Trino): the Group 3 batch stack, then Trino and the Data API.
+GROUP4_DATA_API_PROFILES = (*GROUP3_PROFILES, "--profile", "query")
+GROUP4_DATA_API_PORT_VARS: dict[str, int] = {
+    **GROUP3_PORT_VARS,
+    "TRINO_HOST_PORT": 8085,
+    "DATA_API_HOST_PORT": 8080,
+}
+
+# Group 4 F9 (storage near capacity): SeaweedFS on a bounded 256 MiB tmpfs (chaos-storage.yml),
+# one source to extract from, and monitoring for StorageHigh.
+GROUP4_STORAGE_PROFILES = tuple(
+    arg for name in ("sources", "apps", "lake", "monitoring") for arg in ("--profile", name)
+)
+GROUP4_STORAGE_SERVICES = (
+    "crm-db",
+    "customer-service",
+    "seaweedfs",
+    "platform-meta-db",
+    "prometheus",
+    "alertmanager",
+    "pushgateway",
+)
+GROUP4_STORAGE_PORT_VARS: dict[str, int] = {
+    "CRM_DB_HOST_PORT": 5433,
+    "CUSTOMER_SERVICE_HOST_PORT": 8081,
+    "PLATFORM_DB_HOST_PORT": 5436,
+    "PROMETHEUS_HOST_PORT": 9090,
+    "ALERTMANAGER_HOST_PORT": 9093,
+    "PUSHGATEWAY_HOST_PORT": 9091,
+}
+STORAGE_COMPOSE_FILE = "infrastructure/compose/chaos-storage.yml"
+# A group may add one more override file through this variable; only chaos files are accepted.
+EXTRA_COMPOSE_VAR = "EDL_CHAOS_COMPOSE_EXTRA"
+
+
 class ChaosConfigError(RuntimeError):
     """A safety rule would be broken; the chaos run stops."""
 
@@ -180,11 +215,18 @@ def compose(
     input_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run one Compose command against edl-chaos only (always -p edl-chaos)."""
-    command = ["docker", "compose", "-p", CHAOS_PROJECT, *COMPOSE_FILES, *profiles, *args]
+    env = env or load_environment()
+    files = list(COMPOSE_FILES)
+    extra = env.get(EXTRA_COMPOSE_VAR, "")
+    if extra:
+        if not (extra.startswith("infrastructure/compose/chaos") and extra.endswith(".yml")):
+            raise ChaosConfigError(f"{EXTRA_COMPOSE_VAR} may name a chaos override file only, not {extra!r}")
+        files += ["-f", extra]
+    command = ["docker", "compose", "-p", CHAOS_PROJECT, *files, *profiles, *args]
     result = subprocess.run(
         command,
         cwd=REPO_ROOT,
-        env=env or load_environment(),
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",  # containers print UTF-8; Windows would decode with its code page

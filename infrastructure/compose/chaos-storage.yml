@@ -1,0 +1,33 @@
+# M6 F9 only (tests/chaos/test_m6_group4_storage.py), added after chaos.yml with -p edl-chaos.
+#
+# SeaweedFS keeps its data on a 256 MiB tmpfs instead of the named volume, so the chaos test fills
+# a small, bounded disk and never the Docker disk. The command is the one in
+# storage-seaweedfs.yml with two changes, so that disk space, not the number of volumes, is what
+# runs out (as on a real disk with room for hundreds of 1 GiB volumes):
+#   - 4 MiB volumes instead of 1 GiB: 256 MiB holds no 1 GiB volume;
+#   - at most 100 volumes instead of "free disk / volume size": every bucket gets volumes of its
+#     own, and 60 would leave the filler's bucket without room long before the disk is full.
+# Keep the two lists in step. The tmpfs counts against the container's memory: higher limit.
+
+services:
+  seaweedfs:
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -s3.port=9000
+      - -s3.autoCreateBucket=false
+      - -s3.port.iceberg=0
+      - -s3.port.lance=0
+      - -master.volumeSizeLimitMB=4      # change 1: small volumes for a 256 MiB disk
+      - -volume.max=100                  # change 2: more volume room than disk (400 MiB)
+      - -volume.minFreeSpace=5
+      - -master.telemetry=false
+      - -metricsPort=9324
+      - -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: 268435456                # 256 MiB
+    mem_limit: 896m

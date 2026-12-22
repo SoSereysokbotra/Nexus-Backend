@@ -7,6 +7,8 @@ Run only with the `chaos` marker in the disposable `edl-chaos` Compose project, 
     COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group2b_wal.py    # 2b F3
     COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group2b_outbox.py # 2b F12
     COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group3.py         # Group 3
+    COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group4_data_api.py # 4 F13
+    COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group4_storage.py  # 4 F9
 
 A test module names its group with ``CHAOS_GROUP`` (default ``group1``); a run that mixes
 groups is refused, because each group starts its own stack. Safety rules (spec §10.2): the
@@ -24,6 +26,7 @@ import pytest
 from chaos_support import (
     CHAOS_PROJECT,
     EVIDENCE_DIR,
+    EXTRA_COMPOSE_VAR,
     GROUP1_PROFILES,
     GROUP2A_PORT_VARS,
     GROUP2A_PROFILES,
@@ -35,6 +38,12 @@ from chaos_support import (
     GROUP3_PROFILES,
     GROUP3_SEED_ONLY,
     GROUP3_SERVICES,
+    GROUP4_DATA_API_PORT_VARS,
+    GROUP4_DATA_API_PROFILES,
+    GROUP4_STORAGE_PORT_VARS,
+    GROUP4_STORAGE_PROFILES,
+    GROUP4_STORAGE_SERVICES,
+    STORAGE_COMPOSE_FILE,
     ChaosConfigError,
     check_memory,
     check_ports,
@@ -130,13 +139,23 @@ def _start_group2a(env: dict[str, str], services: tuple[str, ...] = GROUP2A_SERV
     check_memory("after the stream caught up")
 
 
-def _start_group3(env: dict[str, str]) -> None:
+BATCH_IMAGES = ("spark", "hive-metastore", "customer-service", "policy-service", "payment-service", "claims-service")
+
+
+def _start_group3(
+    env: dict[str, str],
+    *,
+    profiles: tuple[str, ...] = GROUP3_PROFILES,
+    port_vars: dict[str, int] = GROUP3_PORT_VARS,
+    images: tuple[str, ...] = BATCH_IMAGES,
+    gold: tuple[str, ...] = ("claims_analytics",),
+) -> None:
     """The batch path: seeded sources, Bronze from the host extractor, Silver and Gold by Spark."""
     import batch_support
 
-    p = GROUP3_PROFILES
-    check_ports(env, GROUP3_PORT_VARS)
-    for image in ("spark", "hive-metastore", "customer-service", "policy-service", "payment-service", "claims-service"):
+    p = profiles
+    check_ports(env, port_vars)
+    for image in images:
         compose(*p, "build", image, env=env, timeout=3600)
     compose(*p, "up", "-d", "--wait", "seaweedfs", "platform-meta-db", env=env, timeout=600)
     run_host([sys.executable, "scripts/init_object_store.py"], env=env, timeout=180)
@@ -160,10 +179,45 @@ def _start_group3(env: dict[str, str]) -> None:
     code, lines, err = batch_support.silver_build(env, p, "country_region,customers,policies,claims")
     if code != 0:
         raise ChaosConfigError(f"baseline Silver build failed ({code}): {lines} {err}")
-    code, lines, err = batch_support.gold_build(env, p, "claims_analytics")
-    if code != 0 or not lines or lines[-1].get("status") != "PUBLISHED":
-        raise ChaosConfigError(f"baseline Gold publish failed ({code}): {lines} {err}")
+    for dataset in gold:
+        code, lines, err = batch_support.gold_build(env, p, dataset)
+        if code != 0 or not lines or lines[-1].get("status") != "PUBLISHED":
+            raise ChaosConfigError(f"baseline Gold publish of {dataset} failed ({code}): {lines} {err}")
     check_memory("after the baseline Silver and Gold")
+
+
+def _start_group4_data_api(env: dict[str, str]) -> None:
+    """Gold for /v1/claims/analytics (claims_analytics and claim_outcomes), then Trino and the API."""
+    p = GROUP4_DATA_API_PROFILES
+    _start_group3(
+        env,
+        profiles=p,
+        port_vars=GROUP4_DATA_API_PORT_VARS,
+        images=(*BATCH_IMAGES, "data-api-service"),
+        gold=("claims_analytics", "claim_outcomes"),
+    )
+    compose(*p, "up", "-d", "--wait", "trino", "data-api-service", env=env, timeout=900)
+    check_memory("after Trino and the Data API")
+
+
+def _start_group4_storage(env: dict[str, str]) -> None:
+    """SeaweedFS on a bounded tmpfs, crm_db with customer-service, monitoring; one baseline batch."""
+    import batch_support
+    import storage_support
+
+    p = GROUP4_STORAGE_PROFILES
+    check_ports(env, GROUP4_STORAGE_PORT_VARS)
+    compose(*p, "build", "customer-service", env=env, timeout=3600)
+    compose(*p, "up", "-d", "--wait", "seaweedfs", "platform-meta-db", env=env, timeout=600)
+    storage_support.disk(env, p)  # refuses unless the disk is the bounded tmpfs
+    run_host([sys.executable, "scripts/init_object_store.py"], env=env, timeout=180)
+    run_host([sys.executable, "-m", "ingestion.metadata", "migrate"], env=env, timeout=180)
+    compose(*p, "up", "-d", "--wait", *GROUP4_STORAGE_SERVICES, env=env, timeout=900)
+    check_memory("after start")
+    storage_support.create_customers(env, 20, tag="baseline")
+    code, result = batch_support.extract(env, "crm.customers")
+    if code != 0 or result.get("status") != "COMMITTED":
+        raise ChaosConfigError(f"baseline extraction of crm.customers failed: {result}")
 
 
 def _start_group2b_outbox(env: dict[str, str]) -> None:
@@ -193,7 +247,14 @@ def _start_group2b_outbox(env: dict[str, str]) -> None:
 def chaos_stack(chaos_env: dict[str, str], request: pytest.FixtureRequest):
     """Start the selected group's stack in edl-chaos, prepare it, and always clean it up at the end."""
     group = _selected_group(request.session)
-    profiles = {"group3": GROUP3_PROFILES}.get(group, GROUP2A_PROFILES if group in STREAM_GROUPS else GROUP1_PROFILES)
+    profiles = {
+        "group3": GROUP3_PROFILES,
+        "group4_data_api": GROUP4_DATA_API_PROFILES,
+        "group4_storage": GROUP4_STORAGE_PROFILES,
+    }.get(group, GROUP2A_PROFILES if group in STREAM_GROUPS else GROUP1_PROFILES)
+    if group == "group4_storage":
+        # Every Compose call of this run, the clean-up included, adds the bounded-disk override.
+        chaos_env[EXTRA_COMPOSE_VAR] = STORAGE_COMPOSE_FILE
     try:
         # Inspect labels before start: anything already labelled edl-chaos must be ours.
         existing = project_containers()
@@ -207,6 +268,10 @@ def chaos_stack(chaos_env: dict[str, str], request: pytest.FixtureRequest):
             _start_group2b_outbox(chaos_env)
         elif group == "group3":
             _start_group3(chaos_env)
+        elif group == "group4_data_api":
+            _start_group4_data_api(chaos_env)
+        elif group == "group4_storage":
+            _start_group4_storage(chaos_env)
         elif group == "group1":
             _start_group1(chaos_env)
         else:

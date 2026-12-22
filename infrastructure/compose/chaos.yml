@@ -20,3 +20,9 @@ services:
   pushgateway:
     ports:
       - "127.0.0.1:${PUSHGATEWAY_HOST_PORT:-9091}:9091"
+
+  # Group 4 F13: a fresh answer is reused for 24 h, and only an expired one is served from the
+  # last good copy, marked stale, while Trino is down. 20 s lets the test reach that path.
+  data-api-service:
+    environment:
+      NEXUS_DATAAPI_CACHETTL: 20s
