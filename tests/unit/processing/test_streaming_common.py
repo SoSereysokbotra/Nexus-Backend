@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -48,6 +49,30 @@ def test_debezium_connector_configs_match_spec():
     # The payload must reach Kafka as the service wrote it: expanding it turns 120.50 into 120.5.
     assert "transforms.outbox.table.expand.json.payload" not in oc
     assert oc["value.converter"] == "org.apache.kafka.connect.storage.StringConverter"
+
+
+def test_payments_heartbeat_moves_the_slot_without_publishing_anything():
+    """M6 F3: other tables' WAL must not pile up in the slot while payments are quiet.
+
+    A plain heartbeat does not move the slot. The action query writes a logical message every
+    10 s: in a transaction, because after a restart Debezium skips WAL until a commit. The Filter
+    then drops the message record, so no topic receives it. Connect still counts a dropped
+    record's offset, so the slot moves on. message.prefix.exclude.list would drop it inside
+    Debezium instead, and the slot would not move (both tried live).
+    """
+    config = json.loads((REPO_ROOT / "ingestion" / "debezium" / "payments-cdc.json").read_text("utf-8"))["config"]
+    assert config["heartbeat.interval.ms"] == "10000"
+    assert config["heartbeat.action.query"].startswith("SELECT pg_logical_emit_message(true, ")
+    assert "message.prefix.exclude.list" not in config
+    assert config["transforms"] == "dropHeartbeatMessages"
+    assert config["transforms.dropHeartbeatMessages.type"] == "org.apache.kafka.connect.transforms.Filter"
+    predicate = config["transforms.dropHeartbeatMessages.predicate"]
+    assert config["predicates"] == predicate
+    assert config[f"predicates.{predicate}.type"].endswith("predicates.TopicNameMatches")
+    pattern = config[f"predicates.{predicate}.pattern"]
+    assert re.fullmatch(pattern, f"{config['topic.prefix']}.message")
+    assert not re.fullmatch(pattern, f"{config['topic.prefix']}.public.payments")
+    assert "negate" not in json.dumps(config)
 
 
 @pytest.mark.parametrize("name", ["payments-cdc", "policy-outbox"])

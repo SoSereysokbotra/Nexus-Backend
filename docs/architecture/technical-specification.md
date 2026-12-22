@@ -664,7 +664,7 @@ Every error body is RFC 9457 problem+json.
 - `snapshot.mode = initial`: the first start loads all existing rows as `op = 'r'` events.
 - Topic `nexus.payment_db.public.payments`, 3 partitions, **message key = `payment_id`**. This guarantees per-payment ordering within a partition.
 - Converter: JSON with the Debezium envelope (`before`, `after`, `op`, `ts_ms`, `source.lsn`, `source.txId`). Schema Registry and Avro are deferred (ADR-008).
-- Heartbeats enabled, so the replication slot advances even when the table is quiet. This prevents WAL growing on the source.
+- Heartbeats enabled (every 10 s), so the replication slot advances even when the table is quiet while other tables in `payment_db` write WAL. A plain heartbeat does not move the slot, so each heartbeat also runs `heartbeat.action.query`: `pg_logical_emit_message(true, 'edl-heartbeat', …)`, a transactional logical message (after a restart Debezium skips WAL until it sees a commit). A Kafka Connect `Filter` drops the message record (topic `nexus.payment_db.message`) before Kafka; Connect still stores its offset, so the slot moves on. Found by the M6 F3 chaos test: without it the slot held 1.2 GB after Debezium resumed (`rb-replication-slot.md`).
 - Kafka Connect DLQ topic `dlq.payments-cdc` for conversion failures.
 
 **Streaming job (`stream_payments_cdc`):**
