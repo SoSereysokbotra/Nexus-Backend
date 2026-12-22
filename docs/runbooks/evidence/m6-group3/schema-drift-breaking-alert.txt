@@ -1,0 +1,7 @@
+captured_at_utc: 2026-12-22T09:44:04+00:00
+alert_name: SchemaDriftBreaking
+state: firing
+active_at: 2026-12-22T09:43:47.071361564Z
+value: 1e+00
+labels: {"alertname": "SchemaDriftBreaking", "entity": "policies", "severity": "critical", "source": "policy"}
+context: M6 F8: policies.billing_frequency renamed at the source (edl-chaos)

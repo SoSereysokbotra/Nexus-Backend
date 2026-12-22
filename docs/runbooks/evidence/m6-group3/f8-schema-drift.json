@@ -1,0 +1,49 @@
+{
+  "scenario": "F8 schema drift at the source: column added, then a required column renamed",
+  "started_at": "2026-12-22T09:41:59+00:00",
+  "additive": {
+    "batch": "3217649dc987bd66",
+    "rows": 33,
+    "alert": {
+      "alertname": "SchemaDriftUnmappedColumn",
+      "entity": "policies",
+      "severity": "info",
+      "source": "policy"
+    }
+  },
+  "breaking": {
+    "error": "SchemaDriftError: policy.policies: schema drift: billing_frequency removed (required by the contract) BREAKING; billing_cycle added (character varying, not in the contract); loyalty_tier added (text, not in the contract)",
+    "failed_batch": {
+      "batch_id": "4c420cb517f1ecb7",
+      "status": "FAILED",
+      "window_start": "2026-12-22 09:37:04.162666+00:00",
+      "window_end": "2026-12-22 09:43:28.662626+00:00"
+    },
+    "watermark_unchanged": "2026-12-22 09:42:04.162666+00:00",
+    "alert": {
+      "alertname": "SchemaDriftBreaking",
+      "entity": "policies",
+      "severity": "critical",
+      "source": "policy"
+    },
+    "silver_build": "SKIPPED",
+    "policies_held_at_source": [
+      30034,
+      30035,
+      30036
+    ]
+  },
+  "recovery": {
+    "batch": "d5cd8c947faec094",
+    "rows": 6,
+    "window_start": "2026-12-22T09:37:04.162666Z",
+    "alerts_cleared": true
+  },
+  "source_vs_silver": {
+    "source_count": 23362,
+    "silver_count": 23293,
+    "missing_count": 69,
+    "silver_checksum": "4dbb524b58326294c7765dc45692e7a4cc95c58d7bc34588066c5e951832e60d"
+  },
+  "edl_chaos_memory_gib": 0.95
+}

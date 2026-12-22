@@ -1,0 +1,33 @@
+{
+  "scenario": "F5 Silver batch job killed (SIGKILL) mid-write",
+  "started_at": "2026-12-22T09:36:10+00:00",
+  "new_source_rows": 30,
+  "bronze_batch": "1c0909ad7fb1eefc",
+  "killed_run": {
+    "run_id": "db6f9fb94f0d00cf",
+    "status_after_kill": "RUNNING"
+  },
+  "killed_seconds_after_run_start": 4.7,
+  "silver_after_kill": {
+    "outcome": "previous snapshot kept",
+    "snapshot_before": "4608425816247150143",
+    "snapshot_after_kill": "4608425816247150143",
+    "count_before": 23257,
+    "count_after_kill": 23257
+  },
+  "retry": {
+    "run_id": "745bfacb1a1273ce",
+    "status": "COMMITTED",
+    "batches": 1,
+    "rows_read": 30,
+    "rows_loaded": 30
+  },
+  "silver_snapshot_after_retry": "8294044737476001134",
+  "source_vs_silver": {
+    "source_count": 23356,
+    "silver_count": 23287,
+    "missing_count": 69,
+    "silver_checksum": "95b3d32915224805ab5420cc99ab0ff533156e8f20a6ee0633bac9f4bd850cd2"
+  },
+  "edl_chaos_memory_gib": 0.92
+}

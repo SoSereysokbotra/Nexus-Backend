@@ -71,4 +71,39 @@ The gate was lowered for the rehearsal because the data holds 1.3% bad rows, und
 limit of 0 does not always block: the rate comes from the latest Silver run, which may have no bad rows.
 
 **Limit of this runbook:** a bad *Silver* rule also leaves wrongly rejected rows in the quarantine table,
-and `--full` merges without removing them. That recovery is not rehearsed.
+and `--full` merges without removing them. The M6 test below shows the size of it. Until it is fixed,
+mark those rows by hand after the rebuild: set `resolution_status` to `IGNORED` (spec §8.4) for the
+`OPEN` rows whose `quarantined_at` is the bad run's time and whose key is back in Silver. Until then
+`edl_quarantine_open` is too high.
+
+## Chaos test result (M6, 2026-12-22)
+
+Run in the disposable `edl-chaos` Compose project only (`tests/chaos/test_m6_group3.py`, marker
+`chaos`), on the same stack as F5 (`rb-batch-failure.md`). The bad deploy was a copy of
+`processing/silver/specs.py` in which the policies step lower-cases `status`
+(`F.lower` instead of `F.upper`). It was mounted over the real file in the Spark container for one
+run, so the repository never held the bad code. The gate stayed at its normal 5%.
+
+`COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group3.py -k f10`
+
+| Step | Result |
+|---|---|
+| `--full` Silver build of `policies` with the bad code | `COMMITTED` with 23,356 of 23,356 rows quarantined (POL-003: `status` is not a contract code), error rate 100% |
+| Silver during the bad state | Unchanged: no row passed DQ, so the MERGE wrote nothing |
+| Gold publish of `claims_analytics` | `BLOCKED`, exit code 1: `error rate over 5.00%: policy.policies 23356/23356 (100.00%)` |
+| Gold during the bad state | Same snapshot (`7152707391740199280`) and checksum: readers kept the last good numbers |
+| `--full` Silver build with the repository's code | 23,287 loaded, 69 quarantined (0.30%, the seed's bad rows) |
+| Gold publish again | `PUBLISHED`, new snapshot `7521375382292853986`, 295 rows, **same checksum** as before the bad deploy |
+| Source vs Silver | 23,287 rows in Silver, unchanged; the same 69 in quarantine as before |
+| Memory | `edl-chaos` 0.98 GiB (limit 5.5 GiB) |
+
+**Finding (the limit above, now measured):** after the recovery `silver.quarantine_policies` held
+23,356 `OPEN` rows, up from 69. The good rebuild does not resolve the rows the bad run rejected,
+because they have the same `_record_id` as the rows it loaded. Silver and Gold are correct; only
+the quarantine table and `edl_quarantine_open` are wrong. A fix belongs in the Silver loader
+(resolve `OPEN` rows whose key was loaded by a later run).
+
+No Gold rollback was needed: the gate stopped the publish. Rolling back a published snapshot is
+covered by the M5 rehearsal above.
+
+Evidence: `docs/runbooks/evidence/m6-group3/f10-bad-transformation.json`. Result: **PASSED**.

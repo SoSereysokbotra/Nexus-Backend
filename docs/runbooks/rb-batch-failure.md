@@ -69,3 +69,27 @@ Two related findings from the same day:
   8 minutes before the table accepts commits again.
 - **Files of a killed write stay in the bucket.** No table refers to them, so readers are not affected, but
   nothing deletes them yet: `clean_staging` covers `_staging/` only (§9.1 lists orphan files).
+
+## Chaos test result (M6, 2026-12-22)
+
+Run in the disposable `edl-chaos` Compose project only (`tests/chaos/test_m6_group3.py`, marker
+`chaos`). The stack seeded the sources with the generator (`--size small`), extracted customers,
+policies and claims, built Silver and published `gold.claims_analytics`. Silver and Gold ran as
+one-shot Spark jobs with the BATCH role, as Airflow's tasks do.
+
+`COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group3.py -k f5`
+
+| Step | Result |
+|---|---|
+| 30 policies sold through `POST /v1/policies`, then extracted | One pending Bronze batch (`1c0909ad7fb1eefc`, 30 rows) |
+| Silver build of `policies` started, then `docker kill` (SIGKILL) 4.7 s after its run was recorded | The run stayed `RUNNING` in `silver_runs` (nothing could mark it failed); the batch was still pending |
+| Silver after the kill | Same snapshot (`4608425816247150143`), same 23,257 rows: readers saw the previous state, not part of the batch |
+| Retry (Airflow's retry, here by hand) | A new run read the still-pending batch: 30 rows read, 30 loaded, `COMMITTED`; no batch left pending |
+| Source vs Silver | 23,356 source rows: 23,287 in Silver, unchanged, and 69 in quarantine (seed rows that fail DQ). No extra, changed or duplicate rows |
+| Memory | `edl-chaos` 0.92 GiB (limit 5.5 GiB) |
+
+**Finding:** a killed run is left `RUNNING` in `silver_runs` for good. It does no harm: the Gold
+gate and the next build look only at `COMMITTED` runs, and the retry gets a new run id. But a
+`RUNNING` row older than the task timeout (60 minutes) means the job died; do not wait for it.
+
+Evidence: `docs/runbooks/evidence/m6-group3/f5-silver-killed.json`. Result: **PASSED**.

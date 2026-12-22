@@ -1,0 +1,58 @@
+{
+  "scenario": "F10 bad Silver transformation (policies status lower-cased) blocked by the Gold DQ gate",
+  "started_at": "2026-12-22T09:38:14+00:00",
+  "bad_silver_run": {
+    "run_id": "06fc28512c5768ca",
+    "rows_read": 23356,
+    "rows_loaded": 0,
+    "rows_quarantined": 23356,
+    "error_rate": 1.0
+  },
+  "gold_publish_with_bad_input": {
+    "timestamp": "2026-12-22T09:39:41.978598Z",
+    "level": "WARNING",
+    "logger": "processing.gold",
+    "event": "gold_publish",
+    "pipeline": "gold.claims_analytics",
+    "batch_id": null,
+    "entity": "claims_analytics",
+    "run_id": null,
+    "pipeline_run_id": null,
+    "job_id": "9bf0ce0bbed949ef",
+    "dataset": "claims_analytics",
+    "status": "BLOCKED",
+    "error": "error rate over 5.00%: policy.policies 23356/23356 (100.00%); Gold is not published (\u00a78.5)"
+  },
+  "gold_during": {
+    "snapshot": "7152707391740199280",
+    "checksum": "225b450045a3a8ba3b213a51622601572616531057db117f36c231b57b7fa0af"
+  },
+  "silver_kept_good_rows": true,
+  "good_silver_run": {
+    "run_id": "f2e2cb3c1a89dc9a",
+    "rows_loaded": 23287,
+    "rows_quarantined": 69,
+    "error_rate": 0.002954
+  },
+  "gold_after_recovery": {
+    "snapshot_before": "7152707391740199280",
+    "snapshot_after": "7521375382292853986",
+    "rows": 295,
+    "checksum_unchanged": true
+  },
+  "quarantine_policies": {
+    "before": {
+      "OPEN": 69
+    },
+    "after": {
+      "OPEN": 23356
+    }
+  },
+  "source_vs_silver": {
+    "source_count": 23356,
+    "silver_count": 23287,
+    "missing_count": 69,
+    "silver_checksum": "95b3d32915224805ab5420cc99ab0ff533156e8f20a6ee0633bac9f4bd850cd2"
+  },
+  "edl_chaos_memory_gib": 0.98
+}
