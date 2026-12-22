@@ -163,6 +163,25 @@ show data until Trino and the `lake`/`catalog` profiles are up.
    update `infrastructure/VERSIONS.md`.
 8. Check the browser network log: no request to `*.scarf.sh` completes.
 
+### Automated check in the E2E suite
+
+`tests/e2e/test_superset.py` repeats items 1, 3, 4 (the denials) and 5 on every E2E run
+(`scripts/run_e2e.py`, nightly in CI), on a metadata database that run created:
+
+- the dashboard has its five charts, and each chart's query (built from the chart's saved
+  `params`, as the charts carry no saved `query_context`) answers with rows for `admin` and
+  for `analyst`;
+- total net revenue, total claims and the sum of net revenue by month equal Gold in Trino;
+- the `analyst` gets `403` when editing the database or a dataset, deleting a dataset or
+  running SQL Lab;
+- the `superset` Trino user reads Gold and is refused Silver and the `system` catalog. The
+  E2E lake has no Bronze table in Trino (no stream runs there), so the Bronze rule is left
+  to `tests/unit/test_trino_rules.py`.
+
+It does not look at the charts in a browser, start without Trino (item 6) or check the Scarf
+requests (item 8). First run (2026-12-22): 7 Superset tests passed; net revenue 40,506,261.77
+and 1,885 claims in both Superset and Trino; Superset and its database added about 0.43 GiB.
+
 ### Last live check (2026-12-21)
 
 All items above passed with only `lake`, `catalog`, `query` and `bi` running:
