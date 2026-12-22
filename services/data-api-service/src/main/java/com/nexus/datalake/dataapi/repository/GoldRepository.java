@@ -261,8 +261,21 @@ public class GoldRepository {
         return counts;
     }
 
-    /** When a stream last committed to its Bronze table; empty if it never did. */
+    /**
+     * When a stream last committed to its Bronze table; empty if it never did. The stream job
+     * creates its table on its first start, so before that the table does not exist: also
+     * empty, not an error that would turn the platform summary into a 503.
+     */
     public Optional<Instant> lastBronzeCommit(String table) {
+        long found = this.trino.sql("""
+                SELECT count(*) FROM lake.information_schema.tables
+                 WHERE table_schema = 'bronze' AND table_name = ?""")
+                .param(table)
+                .query(Long.class)
+                .single();
+        if (found == 0) {
+            return Optional.empty();
+        }
         return this.trino.sql("SELECT CAST(to_unixtime(max(committed_at)) * 1000 AS bigint) FROM lake.bronze.\""
                 + Sql.table(table) + "$snapshots\"")
                 .query((rs, n) -> instantOrNull(rs, 1))
