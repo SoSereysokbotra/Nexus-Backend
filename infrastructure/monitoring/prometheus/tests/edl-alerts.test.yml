@@ -329,6 +329,86 @@ tests:
         alertname: DQErrorRateHigh
         exp_alerts: []
 
+  # ---------------------------------------------------------------- SchemaDrift*
+  - interval: 1m
+    input_series:
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="added"}'
+        values: '1x10'
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="compatible"}'
+        values: '0x10'
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="removed"}'
+        values: '0x10'
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="changed"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SchemaDriftBreaking
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              source: policy
+              entity: policies
+            exp_annotations:
+              summary: "Schema drift at the source of policies"
+              description: "policy.policies lost a contract column or changed a column type. A required column or an incompatible type stops the extraction before Bronze; the watermark holds (rb-schema-change.md)."
+      - eval_time: 2m
+        alertname: SchemaDriftUnmappedColumn
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              source: policy
+              entity: policies
+            exp_annotations:
+              summary: "Unmapped column at the source of policies"
+              description: "policy.policies has a column the contract does not map. It is not landed until the contract maps it (rb-schema-change.md)."
+      - eval_time: 2m
+        alertname: SchemaDriftCompatibleType
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="added"}'
+        values: '0x10'
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="compatible"}'
+        values: '1x10'
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="removed"}'
+        values: '0x10'
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="changed"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SchemaDriftCompatibleType
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source: policy
+              entity: policies
+            exp_annotations:
+              summary: "Compatible type change at the source of policies"
+              description: "policy.policies widened or resized a column type. Extraction continues; bump the contract (rb-schema-change.md)."
+      - eval_time: 2m
+        alertname: SchemaDriftBreaking
+        exp_alerts: []
+
+  # A clean source pushes zeros: nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="added"}'
+        values: '0x10'
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="compatible"}'
+        values: '0x10'
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="removed"}'
+        values: '0x10'
+      - series: 'edl_schema_drift_columns{job="edl_schema_drift",source="policy",entity="policies",change="changed"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SchemaDriftBreaking
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: SchemaDriftUnmappedColumn
+        exp_alerts: []
+
   # ---------------------------------------------------------------- SourceServiceDown
   - interval: 1m
     input_series:

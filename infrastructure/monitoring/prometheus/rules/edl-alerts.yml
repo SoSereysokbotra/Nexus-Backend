@@ -123,6 +123,35 @@ groups:
           summary: "DQ error rate is high for {{ $labels.entity }}"
           description: "Error-severity DQ rejection rate for {{ $labels.entity }} is over 5% in its last pushed batch."
 
+  # Source schema drift (spec §11, M6 F8): columns that differ from the contract, by kind, pushed
+  # by the extractor on every checked batch (zeros included, so the alerts clear once the source
+  # and the contract agree again).
+  - name: edl-schema-drift
+    rules:
+      - alert: SchemaDriftBreaking
+        expr: sum by (source, entity) (edl_schema_drift_columns{job="edl_schema_drift", change=~"removed|changed"}) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Schema drift at the source of {{ $labels.entity }}"
+          description: "{{ $labels.source }}.{{ $labels.entity }} lost a contract column or changed a column type. A required column or an incompatible type stops the extraction before Bronze; the watermark holds (rb-schema-change.md)."
+
+      - alert: SchemaDriftCompatibleType
+        expr: sum by (source, entity) (edl_schema_drift_columns{job="edl_schema_drift", change="compatible"}) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Compatible type change at the source of {{ $labels.entity }}"
+          description: "{{ $labels.source }}.{{ $labels.entity }} widened or resized a column type. Extraction continues; bump the contract (rb-schema-change.md)."
+
+      - alert: SchemaDriftUnmappedColumn
+        expr: sum by (source, entity) (edl_schema_drift_columns{job="edl_schema_drift", change="added"}) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "Unmapped column at the source of {{ $labels.entity }}"
+          description: "{{ $labels.source }}.{{ $labels.entity }} has a column the contract does not map. It is not landed until the contract maps it (rb-schema-change.md)."
+
   - name: edl-services
     rules:
       # One business service down while a sibling in the same `apps` profile is up. When the
