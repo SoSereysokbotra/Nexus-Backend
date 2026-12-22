@@ -1,0 +1,16 @@
+# Chaos-only override (spec §4.7, §13; M6). Never include this file in a normal run.
+#
+# It turns on the guarded Spring `chaos` profile in claims-service (the Claims extraction API).
+# The profile adds the admin-only `/chaos` control endpoint (latency, 503 rate, full outage)
+# and is off in every other run. Use it only with the disposable `edl-chaos` project:
+#
+#   COMPOSE_PROJECT_NAME=edl-chaos docker compose -p edl-chaos \
+#       -f docker-compose.yml -f infrastructure/compose/chaos.yml \
+#       --profile sources --profile lake --profile apps --profile monitoring up -d --build --wait
+#
+# Other services can be added here the same way when a later chaos group needs them.
+
+services:
+  claims-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: chaos

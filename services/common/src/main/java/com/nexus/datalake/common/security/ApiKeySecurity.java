@@ -30,6 +30,8 @@ import org.springframework.security.web.authentication.AnonymousAuthenticationFi
  * <li>open: health, info and Prometheus actuator endpoints, the OpenAPI document and
  * Swagger UI, and {@code /error}. They are read inside the Docker network; on the host the
  * port is bound to 127.0.0.1.</li>
+ * <li>admin: {@code /chaos/**}, the chaos profile control endpoint (it exists only under the
+ * {@code chaos} profile).</li>
  * </ul>
  */
 public final class ApiKeySecurity {
@@ -57,6 +59,8 @@ public final class ApiKeySecurity {
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint(entryPoint)
                         .accessDeniedHandler(new ApiKeyAccessDeniedHandler(objectMapper)))
-                .authorizeHttpRequests(authorize -> authorize.requestMatchers(OPEN_PATHS).permitAll());
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers("/chaos", "/chaos/**").hasRole(ApiKeyRole.ADMIN.name())
+                        .requestMatchers(OPEN_PATHS).permitAll());
     }
 }

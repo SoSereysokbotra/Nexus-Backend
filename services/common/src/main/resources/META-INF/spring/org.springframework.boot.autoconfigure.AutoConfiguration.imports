@@ -1,1 +1,2 @@
 com.nexus.datalake.common.autoconfigure.NexusCommonAutoConfiguration
+com.nexus.datalake.common.chaos.ChaosAutoConfiguration
