@@ -1312,9 +1312,10 @@ Runbook: `docs/runbooks/rb-logging.md`. Reading the lines from a real Airflow ta
 - **Latency:** average (`sum / count`) and max only, labelled average, not p95.
 - **Data quality:** the error rejection rate panel uses the same error-severity ratio and 2 h `push_time_seconds` guard as `DQErrorRateHigh`, with the 5% threshold. 5xx share and heap panels use the same formulas as `ServiceErrorRateHigh` and `JvmMemoryHigh`.
 - **Spark jobs:** one last-batch-duration panel for all stages; no Spark internal metrics.
+- **Infrastructure:** besides the exporters and Prometheus itself, an *Object storage used (SeaweedFS)* panel shows `edl:object_storage_used_ratio`, orange at 80% (the `StorageHigh` threshold) and red at 95% (writes refused).
 - **Check:** `uv run python scripts/check_dashboards.py` validates the JSON, datasource uid and runs every panel PromQL expression against the Prometheus API; queries with no data are listed (not an error). All seven load in EDL with no provisioning errors (checked live against Prometheus with pushed test samples, removed afterwards).
 
-**Gaps:** no container CPU/memory panels (no cAdvisor or node-exporter; not added), no p95 latency (no histogram buckets; fix in §12.2), no Spark executor/task metrics (no Spark scrape target), no Airflow DAG/task panels (only `airflow_scheduler_heartbeat` verified; orchestration is off), no object-storage capacity or orphan-age panels (same as §12.2 gaps), and no readiness-DOWN panel (Prometheus sees only scrape `up`).
+**Gaps:** no container CPU/memory panels (no cAdvisor or node-exporter; not added), no p95 latency (no histogram buckets; fix in §12.2), no Spark executor/task metrics (no Spark scrape target), no Airflow DAG/task panels (only `airflow_scheduler_heartbeat` verified; orchestration is off), no orphan-age panel (same as the §12.2 gap), and no readiness-DOWN panel (Prometheus sees only scrape `up`).
 
 ### 12.5 Management dashboard (about 10% of effort)
 An engineer-facing web UI that reads **only real data** from Prometheus, `platform_meta`, the Iceberg catalog and the Airflow REST API, with these pages:
@@ -1861,7 +1862,7 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 
 **Acceptance criteria**
 - [x] Every alert in Section 12.2 is triggered at least once by a test or chaos scenario, with a screenshot or log as evidence. *Done in M6: 11 of 15 fired live in `edl-chaos`; `PipelineStale`, `PipelineSlow`, `ConsumerLagHigh` and `JvmMemoryHigh` by promtool rule tests only (table in `rb-monitoring.md`).*
-- [ ] Seven Grafana dashboards provisioned as code.
+- [x] Seven Grafana dashboards provisioned as code. *Done in M6: `infrastructure/monitoring/grafana/dashboards/01…07`, provisioned read-only into folder EDL (§12.4). Checked again on 2026-12-22 on a fresh monitoring stack: Grafana's API lists all seven in EDL, provisioned, with no provisioning errors, and `scripts/check_dashboards.py` ran all 54 panel queries without an error, including the new object-storage panel.*
 - [x] All thirteen failure scenarios executed, with outcomes recorded in `docs/runbooks/`. *Done in M6 (2026-12-22), chaos groups 1–4 in `tests/chaos/`.*
 - [ ] Data API: `/v1/customers/{id}/360` p95 measured on warm and cold cache and reported; the `analyst` role never receives unmasked PII (test); every PII access appears in the audit log.
 - [ ] Coverage ≥ 80% on the target packages; E2E suite green. *E2E part done in M6 (2026-12-22): `scripts/run_e2e.py` passed locally, 9 tests in 9.3 min, at most 2.1 GiB: the seven reconciliation tests, the DQ manifest test, and a rebuild of Silver and Gold that left all 16 tables' row counts and checksums unchanged (`quarantined_at` aside: it records the last write, by design). Coverage on the target packages still open.*
