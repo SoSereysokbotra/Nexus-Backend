@@ -7,8 +7,10 @@ Bronze, build Silver and Gold. Then it runs pytest on what the spec asks of the 
   source databases directly, to the cent and to the row;
 * ``tests/integration/processing/test_defect_manifest.py``: the DQ results against the
   generator's defect manifest;
-* ``tests/e2e``: Silver and Gold rebuilt over the same data, with row counts and content
-  checksums unchanged (§10.1).
+* ``tests/e2e``: the Data API on a fresh cache (``/360`` p95 cold and warm, no personal data
+  for the ``analyst`` role, every ``/360`` read in the audit log; §7.6), then Silver and Gold
+  rebuilt over the same data, with row counts and content checksums unchanged (§10.1);
+* ``tests/integration/data_api``: every Data API answer against the contract.
 
     uv run scripts/run_e2e.py                    # project edl-e2e, removed at the end
     uv run scripts/run_e2e.py --s3-port 19000    # when another program holds port 9000
@@ -49,6 +51,7 @@ TESTS = (
     "tests/integration/gold",
     "tests/integration/processing/test_defect_manifest.py",
     "tests/e2e",
+    "tests/integration/data_api",
 )
 STOP_ABOVE_GIB = 5.5  # the Docker VM of the reference laptop has 5.8 GiB
 REQUIRED_FILES = (
@@ -181,6 +184,10 @@ def build_lake(run: Run, as_of: str) -> None:
     run.spark("processing/silver/build.py", "--tables", "payments", "--allow-disabled")
     run.spark("processing/gold/build.py", "--dataset", "all", "--as-of", as_of)
     run.memory("after Gold")
+
+    run.say("start the Data API (its cache starts empty)")
+    run.compose("up", "-d", "--build", "--wait", "data-api-service")
+    run.memory("after the Data API")
 
 
 def run_tests(run: Run) -> int:
