@@ -1,0 +1,5 @@
+captured_at_utc: 2026-12-22T02:22:14+00:00
+unit tests: tests/unit/ingestion/test_sources_api.py
+unit result: 9 passed in 1.36s
+live tests: test_throttled_claims_api_completes_under_429, test_killing_claims_extractor_mid_run_resumes_from_stored_cursor
+live result: 2 passed in 19.60s

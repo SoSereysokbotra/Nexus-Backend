@@ -172,3 +172,24 @@ Completed checks (2026-12-21):
 
 Not checked: the alert in a running Prometheus. The Python integration tests are run in
 CI.
+
+## Live alert evidence (M6, 2026-12-22)
+
+Run in the disposable `edl-chaos` Compose project only (marker `chaos`,
+`tests/chaos/test_m6_group1_alerts.py::test_deprecated_api_version_in_use_alert_fires_with_v1_simulator`):
+
+- `generator simulate` ran on v1 (the default) for 45 s at 6 actions/s, with 0 unexpected responses.
+  A run longer than the 15 s scrape interval is needed: a counter first scraped at its final value
+  gives `increase() = 0` (the limit noted above).
+- `DeprecatedApiVersionInUse` fired live in Prometheus with labels
+  `alertname=DeprecatedApiVersionInUse, service=customer-service, severity=info`.
+- Evidence text (alert name, labels, active time):
+  `docs/runbooks/evidence/m6-group1/deprecated-api-version-in-use-alert.txt`.
+
+## Live alert evidence: SourceServiceDown (M6, 2026-12-22)
+
+- `claims-service` was stopped in `edl-chaos` while `customer-service` stayed up.
+- `SourceServiceDown` fired live after its 5 min `for` duration with labels
+  `alertname=SourceServiceDown, service=claims-service, severity=critical, job=spring-boot,
+  instance=claims-service:8084`; it cleared after `claims-service` restarted.
+- Evidence text: `docs/runbooks/evidence/m6-group1/source-service-down-alert.txt`.

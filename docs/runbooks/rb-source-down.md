@@ -69,3 +69,22 @@ Rehearsed on 2026-12-16 (times in UTC), with every run started by Airflow's own 
 
 The change arrived once, in one batch. The Gold reconciliation suite passed 6 of 6 afterwards; it
 checks that source rows equal Silver rows plus quarantined rows, so a lost or extra row would fail it.
+
+## Chaos test result (M6, 2026-12-22)
+
+Run in the disposable `edl-chaos` Compose project only (`tests/chaos/test_m6_f1.py`, marker `chaos`):
+
+`COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_f1.py`
+
+| Check | Result |
+|---|---|
+| Before state | Baseline incremental `crm.customers` extraction committed; one customer was changed through `PATCH /v2/customers/{id}` (`city`); source count/checksum, watermark and batch rows recorded |
+| Failure | `crm-db` stopped with `docker compose -p edl-chaos ... stop crm-db`; extraction exited non-zero with `status: FAILED` and a connection error in its logs |
+| No partial commit | Watermark unchanged; no new batch row added or committed |
+| Recovery | `crm-db` started again; incremental extraction committed batch `1fd1c2246c64721c` (1 row, window `2026-12-22T02:15:57.840202Z..2026-12-22T02:21:46.456969Z`) |
+| Reconciliation | Bronze count equalled the source window count and checksum; the changed customer appeared once with the new city; source table count/checksum unchanged; watermark moved exactly to the window end; one new COMMITTED batch |
+| Cleanup | Finalizer restarted `crm-db` even on failure; session finalizer removed only `edl-chaos` (`down -v`); `edl-chaos` containers and volumes = 0 after the run |
+
+Result: **PASSED** (no lost row, no duplicate row). Group memory at start: 1.95 GiB (limit 5.8 GiB).
+`PipelineStale` did not fire (2 h threshold not reached). Live `SourceServiceDown` evidence from
+the same group run is in `docs/runbooks/evidence/m6-group1/source-service-down-alert.txt`.
