@@ -6,6 +6,7 @@ Run only with the `chaos` marker in the disposable `edl-chaos` Compose project, 
     COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group2a.py     # Group 2a
     COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group2b_wal.py    # 2b F3
     COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group2b_outbox.py # 2b F12
+    COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group3.py         # Group 3
 
 A test module names its group with ``CHAOS_GROUP`` (default ``group1``); a run that mixes
 groups is refused, because each group starts its own stack. Safety rules (spec §10.2): the
@@ -30,6 +31,10 @@ from chaos_support import (
     GROUP2B_OUTBOX_PORT_VARS,
     GROUP2B_OUTBOX_SERVICES,
     GROUP2B_WAL_SERVICES,
+    GROUP3_PORT_VARS,
+    GROUP3_PROFILES,
+    GROUP3_SEED_ONLY,
+    GROUP3_SERVICES,
     ChaosConfigError,
     check_memory,
     check_ports,
@@ -125,6 +130,42 @@ def _start_group2a(env: dict[str, str], services: tuple[str, ...] = GROUP2A_SERV
     check_memory("after the stream caught up")
 
 
+def _start_group3(env: dict[str, str]) -> None:
+    """The batch path: seeded sources, Bronze from the host extractor, Silver and Gold by Spark."""
+    import batch_support
+
+    p = GROUP3_PROFILES
+    check_ports(env, GROUP3_PORT_VARS)
+    for image in ("spark", "hive-metastore", "customer-service", "policy-service", "payment-service", "claims-service"):
+        compose(*p, "build", image, env=env, timeout=3600)
+    compose(*p, "up", "-d", "--wait", "seaweedfs", "platform-meta-db", env=env, timeout=600)
+    run_host([sys.executable, "scripts/init_object_store.py"], env=env, timeout=180)
+    run_host([sys.executable, "-m", "ingestion.metadata", "migrate"], env=env, timeout=180)
+    compose(*p, "up", "-d", "--wait", *GROUP3_SERVICES, env=env, timeout=1200)
+    check_memory("after start")
+    run_host([sys.executable, "-m", "generator", "seed", "--size", "small"], env=env, timeout=1200)
+    for contract in ("crm.customers", "policy.policies", "claims.claims"):
+        code, result = batch_support.extract(env, contract)
+        if code != 0 or result.get("status") != "COMMITTED":
+            raise ChaosConfigError(f"baseline extraction of {contract} failed: {result}")
+    # customers' DQ (CUS-004) reads silver.country_region: deliver and ingest the reference file.
+    run_host([sys.executable, "scripts/drop_external_file.py"], env=env, timeout=180)
+    run_host([sys.executable, "-m", "ingestion.external", "external.country_region"], env=env, timeout=300)
+    # Data is in Bronze: the other sources and services are no longer needed.
+    compose(*p, "stop", *GROUP3_SEED_ONLY, env=env, timeout=300)
+    check_memory("after the seed and extraction")
+    import stream_support
+
+    stream_support.spark_one_shot(env, p, "/opt/edl/tests/chaos/stream_checks.py", "prepare", role="BATCH", timeout=900)
+    code, lines, err = batch_support.silver_build(env, p, "country_region,customers,policies,claims")
+    if code != 0:
+        raise ChaosConfigError(f"baseline Silver build failed ({code}): {lines} {err}")
+    code, lines, err = batch_support.gold_build(env, p, "claims_analytics")
+    if code != 0 or not lines or lines[-1].get("status") != "PUBLISHED":
+        raise ChaosConfigError(f"baseline Gold publish failed ({code}): {lines} {err}")
+    check_memory("after the baseline Silver and Gold")
+
+
 def _start_group2b_outbox(env: dict[str, str]) -> None:
     """The policy outbox: policy-db, policy-service, Debezium, Kafka, stream-policy-events, lake."""
     import cdc_support
@@ -152,7 +193,7 @@ def _start_group2b_outbox(env: dict[str, str]) -> None:
 def chaos_stack(chaos_env: dict[str, str], request: pytest.FixtureRequest):
     """Start the selected group's stack in edl-chaos, prepare it, and always clean it up at the end."""
     group = _selected_group(request.session)
-    profiles = GROUP2A_PROFILES if group in STREAM_GROUPS else GROUP1_PROFILES
+    profiles = {"group3": GROUP3_PROFILES}.get(group, GROUP2A_PROFILES if group in STREAM_GROUPS else GROUP1_PROFILES)
     try:
         # Inspect labels before start: anything already labelled edl-chaos must be ours.
         existing = project_containers()
@@ -164,6 +205,8 @@ def chaos_stack(chaos_env: dict[str, str], request: pytest.FixtureRequest):
             _start_group2a(chaos_env, GROUP2B_WAL_SERVICES)
         elif group == "group2b_outbox":
             _start_group2b_outbox(chaos_env)
+        elif group == "group3":
+            _start_group3(chaos_env)
         elif group == "group1":
             _start_group1(chaos_env)
         else:

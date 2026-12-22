@@ -113,6 +113,37 @@ GROUP2B_OUTBOX_PORT_VARS: dict[str, int] = {
 }
 
 
+# Group 3 (F5, F8, F10): the batch path. The sources and their services seed the data; the
+# extractor runs on the host; Silver and Gold run as one-shot Spark jobs (no Spark cluster).
+GROUP3_PROFILES = tuple(
+    arg for name in ("sources", "apps", "lake", "catalog", "spark", "monitoring") for arg in ("--profile", name)
+)
+GROUP3_SERVICES = (
+    "crm-db",
+    "policy-db",
+    "payment-db",
+    "claims-db",
+    "customer-service",
+    "policy-service",
+    "payment-service",
+    "claims-service",
+    "seaweedfs",
+    "platform-meta-db",
+    "metastore-db",
+    "hive-metastore",
+    "prometheus",
+    "alertmanager",
+    "pushgateway",
+)
+# Not needed once the data is seeded and extracted: stopped to keep memory for Spark.
+GROUP3_SEED_ONLY = ("customer-service", "payment-service", "claims-service", "claims-db", "payment-db", "crm-db")
+GROUP3_PORT_VARS: dict[str, int] = {
+    **{name: port for name, port in REQUIRED_PORT_VARS.items() if name != "GRAFANA_HOST_PORT"},
+    "HIVE_METASTORE_HOST_PORT": 9083,
+    "PUSHGATEWAY_HOST_PORT": 9091,
+}
+
+
 class ChaosConfigError(RuntimeError):
     """A safety rule would be broken; the chaos run stops."""
 
@@ -156,6 +187,8 @@ def compose(
         env=env or load_environment(),
         capture_output=True,
         text=True,
+        encoding="utf-8",  # containers print UTF-8; Windows would decode with its code page
+        errors="replace",
         timeout=timeout,
         input=input_text,
     )

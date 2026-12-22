@@ -14,3 +14,9 @@ services:
   claims-service:
     environment:
       SPRING_PROFILES_ACTIVE: chaos
+
+  # Group 3 runs the batch extractor on the host, as Group 1 does; its drift and extraction
+  # metrics need a reachable Pushgateway. Published on localhost for edl-chaos only.
+  pushgateway:
+    ports:
+      - "127.0.0.1:${PUSHGATEWAY_HOST_PORT:-9091}:9091"
