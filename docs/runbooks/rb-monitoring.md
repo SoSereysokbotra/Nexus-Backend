@@ -115,7 +115,7 @@ the JSON files; Grafana reloads them every 30 s. Open `http://127.0.0.1:3001` wi
 | `03-streaming-cdc.json` | Streaming / CDC | Stream lag, average event latency, events in last batch (active streams only), unguarded last-progress age, stream pipeline freshness, Kafka consumer group lag, brokers, partitions and under-replicated partitions, replication slot WAL retained |
 | `04-data-quality.json` | Data quality | Error-severity rejection rate (same formula and 2 h guard as `DQErrorRateHigh`, 5% threshold), warn-severity rate, failed rule counts, open quarantine rows, DQ push age |
 | `05-spark-jobs.json` | Spark jobs | One last-batch-duration panel for all stages, last success age, push age, slow pipelines (same formula as `PipelineSlow`), jobs reporting by stage |
-| `06-infrastructure.json` | Infrastructure | Postgres database size, locks, exporter up / scrape error / scrape duration, Airflow heartbeat, Kafka brokers / partitions / under-replicated, Prometheus memory and TSDB |
+| `06-infrastructure.json` | Infrastructure | Postgres database size, locks, exporter up / scrape error / scrape duration, Airflow heartbeat, Kafka brokers / partitions / under-replicated, Prometheus memory and TSDB, object storage used (`edl:object_storage_used_ratio`, orange at 80% like `StorageHigh`, red at 95%) |
 | `07-applications.json` | Applications | Services up, request rate, average latency (sum / count), max latency, 5xx share, JVM heap ratio, GC pause average, HikariCP connections, process CPU |
 
 Template variables: `$pipeline`, `$entity`, `$stream` and `$service` (multi-select, default All,
@@ -173,8 +173,6 @@ Known gaps (not fixed in M6):
   verified; DAG and task metrics need the orchestration profile on, which is not started for
   dashboard checks.
 - **No orphan-age panel.** The metric does not exist yet (same gap as spec §12.2 `OrphansAging`).
-- **No object-storage capacity panel.** The metric exists since M6 F9
-  (`edl:object_storage_used_ratio`, alert `StorageHigh`); no dashboard panel shows it yet.
 - **No readiness-DOWN panel.** Prometheus scrapes only `up` (target reachable), not Actuator
   readiness.
 

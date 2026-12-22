@@ -20,7 +20,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**Infrastructure.** Postgres exporter, kafka-exporter, Airflow statsd-exporter and Prometheus itself. Profiles that are off show as down or no data. Container CPU and memory are not available (no cAdvisor or node-exporter): see the gaps in `rb-monitoring.md`."
+        "content": "**Infrastructure.** Postgres exporter, kafka-exporter, Airflow statsd-exporter, SeaweedFS disk use and Prometheus itself. Profiles that are off show as down or no data. Container CPU and memory are not available (no cAdvisor or node-exporter): see the gaps in `rb-monitoring.md`."
       },
       "transparent": true
     },
@@ -484,6 +484,75 @@
         "footer": {
           "show": false
         }
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Object storage used (SeaweedFS)",
+      "description": "Share of the SeaweedFS volume disk in use: the recording rule `edl:object_storage_used_ratio` (used / all of `SeaweedFS_volumeServer_resource`), which `StorageHigh` alerts on above 80% for 5 minutes. At about 95% SeaweedFS stops taking writes (rb-storage.md). SeaweedFS refreshes the numbers about once a minute.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 26
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "edl:object_storage_used_ratio",
+          "legendFormat": "{{instance}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "min": 0,
+          "max": 1,
+          "noValue": "No data: the lake profile (SeaweedFS) is off",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 0.95
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
       }
     }
   ],
