@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -49,6 +50,38 @@ REQUIRED_PORT_VARS: dict[str, int] = {
 }
 
 
+# Group 2a (F2, F4, F6, F7): only the services the payments stream needs, not whole profiles.
+GROUP2A_PROFILES = tuple(
+    arg
+    for name in ("lake", "catalog", "apps", "streaming", "streaming-jobs", "spark", "monitoring")
+    for arg in ("--profile", name)
+)
+GROUP2A_SERVICES = (
+    "seaweedfs",
+    "platform-meta-db",
+    "metastore-db",
+    "hive-metastore",
+    "payment-db",
+    "payment-service",
+    "kafka",
+    "kafka-connect",
+    "prometheus",
+    "alertmanager",
+    "pushgateway",
+    "kafka-exporter",
+)
+GROUP2A_PORT_VARS: dict[str, int] = {
+    "PAYMENT_DB_HOST_PORT": 5435,
+    "PLATFORM_DB_HOST_PORT": 5436,
+    "PAYMENT_SERVICE_HOST_PORT": 8083,
+    "HIVE_METASTORE_HOST_PORT": 9083,
+    "KAFKA_HOST_PORT": 9092,
+    "KAFKA_CONNECT_HOST_PORT": 8086,
+    "PROMETHEUS_HOST_PORT": 9090,
+    "ALERTMANAGER_HOST_PORT": 9093,
+}
+
+
 class ChaosConfigError(RuntimeError):
     """A safety rule would be broken; the chaos run stops."""
 
@@ -65,8 +98,9 @@ def load_environment() -> dict[str, str]:
     return env
 
 
-def required_ports(env: dict[str, str]) -> dict[int, str]:
-    ports = {int(env.get(name, str(default))): name for name, default in REQUIRED_PORT_VARS.items()}
+def required_ports(env: dict[str, str], port_vars: dict[str, int] | None = None) -> dict[int, str]:
+    port_vars = REQUIRED_PORT_VARS if port_vars is None else port_vars
+    ports = {int(env.get(name, str(default))): name for name, default in port_vars.items()}
     ports[int(CHAOS_S3_HOST_PORT)] = "S3_HOST_PORT (chaos)"
     return ports
 
@@ -81,11 +115,18 @@ def compose(
     env: dict[str, str] | None = None,
     timeout: int = 300,
     check: bool = True,
+    input_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run one Compose command against edl-chaos only (always -p edl-chaos)."""
     command = ["docker", "compose", "-p", CHAOS_PROJECT, *COMPOSE_FILES, *profiles, *args]
     result = subprocess.run(
-        command, cwd=REPO_ROOT, env=env or load_environment(), capture_output=True, text=True, timeout=timeout
+        command,
+        cwd=REPO_ROOT,
+        env=env or load_environment(),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        input=input_text,
     )
     if check and result.returncode != 0:
         raise ChaosConfigError(
@@ -123,19 +164,21 @@ def project_containers() -> list[dict[str, str]]:
     return containers
 
 
+def _is_service_container(name: str, service: str) -> bool:
+    """``edl-chaos-<service>-<n>`` exactly: ``kafka`` must not match ``kafka-connect-1``."""
+    return re.fullmatch(rf"{re.escape(CHAOS_PROJECT)}-{re.escape(service)}-\d+", name) is not None
+
+
 def container_for_service(service: str) -> str:
     """The container name of one edl-chaos service."""
-    names = [c["name"] for c in project_containers() if c["name"].startswith(f"{CHAOS_PROJECT}-{service}-")]
+    names = [c["name"] for c in project_containers() if _is_service_container(c["name"], service)]
     if len(names) != 1:
         raise ChaosConfigError(f"expected one edl-chaos container for {service!r}, found {names}")
     return names[0]
 
 
 def service_running(service: str) -> bool:
-    return any(
-        c["name"].startswith(f"{CHAOS_PROJECT}-{service}-") and c["status"].startswith("Up")
-        for c in project_containers()
-    )
+    return any(_is_service_container(c["name"], service) and c["status"].startswith("Up") for c in project_containers())
 
 
 def _published_by_projects() -> dict[int, set[str]]:
@@ -164,9 +207,9 @@ def _port_open(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
-def check_ports(env: dict[str, str]) -> None:
+def check_ports(env: dict[str, str], port_vars: dict[str, int] | None = None) -> None:
     """Refuse to start if another project, or any other process, holds a required host port."""
-    ports = required_ports(env)
+    ports = required_ports(env, port_vars)
     published = _published_by_projects()
     conflicts: list[str] = []
     for port, label in sorted(ports.items()):
@@ -195,6 +238,18 @@ def project_memory_bytes() -> int:
         amount = usage.split("/")[0].strip()
         total += _parse_size(amount)
     return total
+
+
+STOP_ABOVE_BYTES = int(5.5 * 1024**3)
+
+
+def check_memory(stage: str) -> int:
+    """Print the edl-chaos memory use; stop the run above 5.5 GiB (the VM limit is 5.8 GiB)."""
+    memory = project_memory_bytes()
+    print(f"[chaos] {stage}: edl-chaos memory in use {memory / 1024**3:.2f} GiB (stop above 5.5 GiB)")
+    if memory > STOP_ABOVE_BYTES:
+        raise ChaosConfigError(f"edl-chaos memory use {memory / 1024**3:.2f} GiB is above 5.5 GiB at {stage}")
+    return memory
 
 
 def _parse_size(text: str) -> int:
