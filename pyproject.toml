@@ -23,6 +23,9 @@ dev = [
     "ruff>=0.17.7",
     "trino>=0.341.0",
 ]
+spark = [
+    "pyspark==4.1.4",
+]
 
 [tool.uv]
 # Not an installable package (yet): uv only manages the environment and lockfile.

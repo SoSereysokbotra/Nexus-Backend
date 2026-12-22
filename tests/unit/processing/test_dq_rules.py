@@ -186,3 +186,58 @@ def test_the_committed_catalog_covers_the_silver_entities():
     (sequence,) = [rule for rule in catalog["claims"] if rule.id == "CLM-004"]
     assert "__claim_history" in sequence.expression
     assert sequence.severity == "warn"  # §8.2: counted, never quarantined
+
+
+BASE = {
+    "id": "CUS-090",
+    "entity": "customers",
+    "check": "not_null",
+    "columns": ["customer_id"],
+    "severity": "error",
+    "description": "Customer id is required",
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"entity": ""}, "'entity' is required"),
+        ({"severity": "fatal"}, "'severity' must be error or warn"),
+        ({"description": ""}, "'description' is required"),
+        ({"columns": [1, 2]}, "'columns' must be a list of column names"),
+        ({"columns": []}, "check not_null needs 'columns'"),
+        ({"check": "expr", "columns": []}, "check expr needs 'expression'"),
+        ({"allow_null": "yes"}, "'allow_null' must be true or false"),
+        ({"check": "unique", "where": "   "}, "'where' must be a SQL condition"),
+    ],
+)
+def test_load_names_what_is_wrong_with_a_rule(tmp_path, change, message):
+    import yaml
+
+    path = write(tmp_path, yaml.safe_dump([{**BASE, **change}]))
+    with pytest.raises(rules.RuleError, match=message):
+        rules.load(path)
+
+
+def test_load_rejects_a_rule_that_is_not_a_mapping(tmp_path):
+    with pytest.raises(rules.RuleError, match="every rule must be a mapping"):
+        rules.load(write(tmp_path, "- just a string\n"))
+
+
+def test_a_single_column_key_is_added_to_columns_and_unknown_keys_are_kept(tmp_path):
+    import yaml
+
+    entry = {**BASE, "columns": [], "column": "email", "owner": "crm-team"}
+    (loaded,) = rules.load(write(tmp_path, yaml.safe_dump([entry])))
+
+    assert loaded.columns == ("email",)
+    assert loaded.extra == {"owner": "crm-team"}
+
+
+def test_load_all_needs_the_rule_directory(tmp_path):
+    with pytest.raises(rules.RuleError, match="no rule directory"):
+        rules.load_all(tmp_path / "missing")
+
+
+def test_the_rule_file_of_an_entity_ignores_its_system_prefix(tmp_path):
+    assert rules.file_for("crm.customers", tmp_path) == tmp_path / "customers.yaml"

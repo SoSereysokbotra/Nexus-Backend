@@ -120,3 +120,29 @@ def test_missing_columns_are_added_at_the_end():
 def test_a_new_column_in_the_middle_is_refused():
     with pytest.raises(ValueError, match="must come after"):
         tables.add_columns_sql("lake.gold.t", (("a", "int"), ("b", "string"), ("c", "date")), ["a", "c"])
+
+
+def test_a_contract_type_without_a_spark_type_is_refused():
+    import dataclasses
+
+    odd = dataclasses.replace(customers().columns[0], type="geometry")
+    with pytest.raises(ValueError, match="no Spark type for contract type 'geometry'"):
+        tables.spark_type(odd)
+
+
+def test_latest_versions_keeps_the_newest_version_and_the_first_delivered_copy(spark):
+    from datetime import datetime
+
+    frame = spark.createDataFrame(
+        [
+            (1, 1, "r1", datetime(2026, 12, 1), "b1", "old"),
+            (1, 2, "r2", datetime(2026, 12, 2), "b2", "new, first copy"),
+            (1, 2, "r2", datetime(2026, 12, 3), "b3", "new, second copy"),
+            (2, 5, "r5", datetime(2026, 12, 1), "b1", "only"),
+        ],
+        "id int, _source_version long, _record_id string, _ingested_at timestamp, _batch_id string, note string",
+    )
+
+    kept = {row["id"]: row["note"] for row in tables.latest_versions(frame, ["id"]).collect()}
+
+    assert kept == {1: "new, first copy", 2: "only"}
