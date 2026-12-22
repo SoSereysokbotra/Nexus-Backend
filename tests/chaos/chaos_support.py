@@ -82,6 +82,37 @@ GROUP2A_PORT_VARS: dict[str, int] = {
 }
 
 
+# Group 2b F3 (retained WAL): the Group 2a stack plus the payment_db exporter behind
+# ReplicationSlotWALHigh. Same profiles; the exporter publishes no host port.
+GROUP2B_WAL_SERVICES = (*GROUP2A_SERVICES, "postgres-exporter-payment")
+
+# Group 2b F12 (policy outbox): the policy service and its outbox stream instead of payments.
+GROUP2B_OUTBOX_SERVICES = (
+    "seaweedfs",
+    "platform-meta-db",
+    "metastore-db",
+    "hive-metastore",
+    "policy-db",
+    "policy-service",
+    "kafka",
+    "kafka-connect",
+    "prometheus",
+    "alertmanager",
+    "pushgateway",
+    "kafka-exporter",
+)
+GROUP2B_OUTBOX_PORT_VARS: dict[str, int] = {
+    "POLICY_DB_HOST_PORT": 5434,
+    "PLATFORM_DB_HOST_PORT": 5436,
+    "POLICY_SERVICE_HOST_PORT": 8082,
+    "HIVE_METASTORE_HOST_PORT": 9083,
+    "KAFKA_HOST_PORT": 9092,
+    "KAFKA_CONNECT_HOST_PORT": 8086,
+    "PROMETHEUS_HOST_PORT": 9090,
+    "ALERTMANAGER_HOST_PORT": 9093,
+}
+
+
 class ChaosConfigError(RuntimeError):
     """A safety rule would be broken; the chaos run stops."""
 

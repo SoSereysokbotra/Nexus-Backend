@@ -138,15 +138,17 @@ def produce(env: dict[str, str], records: Sequence[tuple[str, str]], topic: str 
     )
 
 
-def published_since(env: dict[str, str], before: dict[int, int]) -> int:
+def published_since(env: dict[str, str], before: dict[int, int], topic: str = TOPIC) -> int:
     """How many records the topic gained since ``before``."""
-    return sum(end_offsets(env).values()) - sum(before.values())
+    return sum(end_offsets(env, topic).values()) - sum(before.values())
 
 
-def wait_published(env: dict[str, str], before: dict[int, int], count: int, *, timeout: float = 120) -> int:
+def wait_published(
+    env: dict[str, str], before: dict[int, int], count: int, *, timeout: float = 120, topic: str = TOPIC
+) -> int:
     """Wait until the topic holds ``count`` more records than ``before`` (Debezium published them)."""
     return wait_until(
-        lambda: published_since(env, before) >= count and published_since(env, before),
+        lambda: published_since(env, before, topic) >= count and published_since(env, before, topic),
         timeout=timeout,
         interval=3,
         message=f"Debezium did not publish {count} new event(s)",
@@ -169,15 +171,15 @@ def connect_url(env: dict[str, str]) -> str:
     return f"http://127.0.0.1:{env.get('KAFKA_CONNECT_HOST_PORT', '8086')}"
 
 
-def connector_status(env: dict[str, str]) -> dict[str, Any]:
-    response = httpx.get(f"{connect_url(env)}/connectors/{CONNECTOR}/status", timeout=10)
+def connector_status(env: dict[str, str], connector: str = CONNECTOR) -> dict[str, Any]:
+    response = httpx.get(f"{connect_url(env)}/connectors/{connector}/status", timeout=10)
     response.raise_for_status()
     return response.json()
 
 
-def connector_running(env: dict[str, str]) -> bool:
+def connector_running(env: dict[str, str], connector: str = CONNECTOR) -> bool:
     try:
-        body = connector_status(env)
+        body = connector_status(env, connector)
     except httpx.HTTPError:
         return False
     tasks = body.get("tasks", [])
@@ -188,20 +190,20 @@ def connector_running(env: dict[str, str]) -> bool:
     )
 
 
-def connector_states(env: dict[str, str]) -> str:
+def connector_states(env: dict[str, str], connector: str = CONNECTOR) -> str:
     """``connector=<state> tasks=<state,...>`` or the error, for logs and evidence."""
     try:
-        body = connector_status(env)
+        body = connector_status(env, connector)
     except httpx.HTTPError as exc:
         return f"unreachable ({type(exc).__name__})"
     tasks = ",".join(str(task.get("state")) for task in body.get("tasks", []))
     return f"connector={body.get('connector', {}).get('state')} tasks={tasks or '-'}"
 
 
-def restart_connector(env: dict[str, str]) -> None:
+def restart_connector(env: dict[str, str], connector: str = CONNECTOR) -> None:
     """The documented recovery (rb-streaming-restart.md): restart the connector and its tasks."""
     response = httpx.post(
-        f"{connect_url(env)}/connectors/{CONNECTOR}/restart",
+        f"{connect_url(env)}/connectors/{connector}/restart",
         params={"includeTasks": "true", "onlyFailed": "false"},
         timeout=30,
     )
@@ -209,24 +211,35 @@ def restart_connector(env: dict[str, str]) -> None:
         raise ChaosConfigError(f"connector restart failed: {response.status_code} {response.text[:300]}")
 
 
-def register_payments_connector(env: dict[str, str]) -> None:
-    """Register only the payments connector (Group 2a runs no policy outbox)."""
-    spec = json.loads(CONNECTOR_FILE.read_text(encoding="utf-8"))
-    response = httpx.put(f"{connect_url(env)}/connectors/{spec['name']}/config", json=spec["config"], timeout=30)
+def register_connector(env: dict[str, str], path: Path) -> str:
+    """Register one connector from its JSON file and wait until it is RUNNING; returns its name."""
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    name = spec["name"]
+    response = httpx.put(f"{connect_url(env)}/connectors/{name}/config", json=spec["config"], timeout=30)
     response.raise_for_status()
-    wait_until(lambda: connector_running(env), timeout=120, message="payments-cdc connector is not RUNNING")
+    wait_until(lambda: connector_running(env, name), timeout=120, message=f"{name} connector is not RUNNING")
+    return name
 
 
-def configure_payment_cdc(env: dict[str, str]) -> None:
-    """The payment_db half of scripts/init_cdc.py: the debezium role, grants and publication."""
+def register_payments_connector(env: dict[str, str]) -> None:
+    """Register only the payments connector (the payments stacks run no policy outbox)."""
+    register_connector(env, CONNECTOR_FILE)
+
+
+def configure_cdc(env: dict[str, str], dbname: str) -> None:
+    """One database's half of scripts/init_cdc.py: the debezium role, grants and publication."""
     from scripts import init_cdc
 
-    target = next(t for t in init_cdc.TARGETS if t.dbname == "payment_db")
+    target = next(t for t in init_cdc.TARGETS if t.dbname == dbname)
     init_cdc.configure_postgres(
         target,
         superuser_pw=env["POSTGRES_SUPERUSER_PASSWORD"],
         debezium_pw=env["DEBEZIUM_DB_PASSWORD"],
     )
+
+
+def configure_payment_cdc(env: dict[str, str]) -> None:
+    configure_cdc(env, "payment_db")
 
 
 # ------------------------------------------------------------------ source database
@@ -295,12 +308,21 @@ def replication_slot(env: dict[str, str]) -> dict[str, Any]:
     ) as conn:
         row = conn.execute(
             "SELECT active, confirmed_flush_lsn::text, pg_current_wal_lsn()::text, "
-            "pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)::bigint "
+            "pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)::bigint, "
+            "pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::bigint, wal_status "
             "FROM pg_replication_slots WHERE slot_name = 'debezium_payments_slot'"
         ).fetchone()
     if row is None:
         raise ChaosConfigError("the debezium_payments_slot replication slot does not exist")
-    return {"active": row[0], "confirmed_flush_lsn": row[1], "current_wal_lsn": row[2], "retained_bytes": row[3]}
+    return {
+        "active": row[0],
+        "confirmed_flush_lsn": row[1],
+        "current_wal_lsn": row[2],
+        "retained_bytes": row[3],
+        # From restart_lsn: the WAL Postgres must keep on disk for the slot.
+        "retained_from_restart_bytes": row[4],
+        "wal_status": row[5],
+    }
 
 
 def source_payments(env: dict[str, str]) -> tuple[int, str, list[tuple[Any, ...]]]:
@@ -324,29 +346,31 @@ def checkpoint_store():
     return S3ObjectStore.from_env("platform", component="spark_streaming")
 
 
-def committed_offsets() -> tuple[int | None, dict[int, int]]:
+def committed_offsets(query: str = QUERY_NAME, topic: str = TOPIC) -> tuple[int | None, dict[int, int]]:
     """The last committed micro-batch and the Kafka end offsets it consumed up to."""
     store = checkpoint_store()
-    prefix = f"checkpoints/{QUERY_NAME}/"
+    prefix = f"checkpoints/{query}/"
     commits = [key for key in store.list(prefix + "commits/") if key.rsplit("/", 1)[-1].isdigit()]
     if not commits:
         return None, {}
     last = max(int(key.rsplit("/", 1)[-1]) for key in commits)
     text = store.get(f"{prefix}offsets/{last}").decode("utf-8")
     source = json.loads(text.strip().splitlines()[-1])
-    return last, {int(p): int(o) for p, o in source.get(TOPIC, {}).items()}
+    return last, {int(p): int(o) for p, o in source.get(topic, {}).items()}
 
 
-def caught_up(env: dict[str, str]) -> bool:
+def caught_up(env: dict[str, str], query: str = QUERY_NAME, topic: str = TOPIC) -> bool:
     """True when the last committed micro-batch reached the topic's end offsets."""
-    _, committed = committed_offsets()
-    latest = end_offsets(env)
+    _, committed = committed_offsets(query, topic)
+    latest = end_offsets(env, topic)
     return all(committed.get(p, 0) >= o for p, o in latest.items())
 
 
-def wait_caught_up(env: dict[str, str], *, timeout: float = 300) -> tuple[int | None, dict[int, int]]:
-    wait_until(lambda: caught_up(env), timeout=timeout, interval=5, message="the stream did not catch up")
-    return committed_offsets()
+def wait_caught_up(
+    env: dict[str, str], *, timeout: float = 300, query: str = QUERY_NAME, topic: str = TOPIC
+) -> tuple[int | None, dict[int, int]]:
+    wait_until(lambda: caught_up(env, query, topic), timeout=timeout, interval=5, message=f"{query} did not catch up")
+    return committed_offsets(query, topic)
 
 
 # ------------------------------------------------------------------ Spark one-shots

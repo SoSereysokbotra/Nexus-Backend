@@ -6,7 +6,8 @@ Called from the host by ``tests/chaos/chaos_support.py``:
         /opt/edl/tests/chaos/stream_checks.py status --dlq-name payments_cdc
 
 ``status`` prints one JSON object: Silver ``payments`` business rows and checksum, Bronze CDC
-count and snapshot operations, the DLQ entries and the replay ledger. It is read-only.
+count and snapshot operations, the DLQ entries and the replay ledger. ``policy-status`` prints
+the Silver and Bronze policy event ids, the quarantine count and the DLQ. Both are read-only.
 ``prepare`` (run once as Spark batch) creates the Iceberg namespaces and an empty
 ``silver.policies`` for a stack that runs only the payments stream.
 """
@@ -116,6 +117,21 @@ def replay_ledger(spark: SparkSession, dlq_name: str) -> list[dict[str, Any]]:
     return sorted(entries, key=lambda r: r["record_id"])
 
 
+def policy_events(spark: SparkSession) -> dict[str, Any]:
+    """Silver and Bronze policy events by event_id, the quarantine count and the DLQ (Group 2b F12)."""
+    result: dict[str, Any] = {}
+    for layer, table in (("silver", "lake.silver.policy_events"), ("bronze", "lake.bronze.policy_events")):
+        if not spark.catalog.tableExists(table):
+            result[layer] = {"count": 0, "event_ids": []}
+            continue
+        ids = [row["event_id"] for row in spark.table(table).select("event_id").collect()]
+        result[layer] = {"count": len(ids), "event_ids": sorted(ids)}
+    quarantine = "lake.silver.quarantine_policy_events"
+    result["quarantine_count"] = spark.table(quarantine).count() if spark.catalog.tableExists(quarantine) else 0
+    result["dlq"] = dlq_entries(spark, "policy_events")
+    return result
+
+
 def prepare(spark: SparkSession) -> dict[str, Any]:
     """Iceberg namespaces and an empty ``silver.policies``, so the payments stream can run alone.
 
@@ -137,7 +153,7 @@ def prepare(spark: SparkSession) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Read streaming state for the M6 chaos tests.")
-    parser.add_argument("command", choices=("status", "prepare"))
+    parser.add_argument("command", choices=("status", "policy-status", "prepare"))
     parser.add_argument("--dlq-name", default="payments_cdc")
     args = parser.parse_args(argv)
 
@@ -146,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "prepare":
             print(json.dumps(prepare(spark)), flush=True)
+        elif args.command == "policy-status":
+            print(json.dumps(policy_events(spark), default=str), flush=True)
         elif args.command == "status":
             result = {
                 "silver": silver_payments(spark),

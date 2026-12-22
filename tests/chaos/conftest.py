@@ -4,6 +4,8 @@ Run only with the `chaos` marker in the disposable `edl-chaos` Compose project, 
 
     COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_f1.py ...      # Group 1
     COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group2a.py     # Group 2a
+    COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group2b_wal.py    # 2b F3
+    COMPOSE_PROJECT_NAME=edl-chaos uv run pytest -m chaos tests/chaos/test_m6_group2b_outbox.py # 2b F12
 
 A test module names its group with ``CHAOS_GROUP`` (default ``group1``); a run that mixes
 groups is refused, because each group starts its own stack. Safety rules (spec §10.2): the
@@ -25,6 +27,9 @@ from chaos_support import (
     GROUP2A_PORT_VARS,
     GROUP2A_PROFILES,
     GROUP2A_SERVICES,
+    GROUP2B_OUTBOX_PORT_VARS,
+    GROUP2B_OUTBOX_SERVICES,
+    GROUP2B_WAL_SERVICES,
     ChaosConfigError,
     check_memory,
     check_ports,
@@ -37,6 +42,8 @@ from chaos_support import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 IDENTITIES_FILE = REPO_ROOT / "infrastructure" / "storage" / "seaweedfs" / "generated" / "s3.json"
 BASELINE_PAYMENTS = 20
+BASELINE_POLICIES = 5
+STREAM_GROUPS = ("group2a", "group2b_wal", "group2b_outbox")
 
 
 @pytest.fixture(scope="session")
@@ -79,19 +86,22 @@ def _start_group1(env: dict[str, str]) -> None:
     run_host([sys.executable, "-m", "generator", "seed", "--size", "small"], env=env, timeout=900)
 
 
-def _start_group2a(env: dict[str, str]) -> None:
+def _start_lake_and_services(
+    env: dict[str, str], *, port_vars: dict[str, int], services: tuple[str, ...], images: tuple[str, ...]
+) -> None:
+    """The shared start of the stream groups: images, storage, metadata, services, namespaces."""
     import stream_support
 
-    check_ports(env, GROUP2A_PORT_VARS)
+    check_ports(env, port_vars)
     # Images first, one at a time: building while the stack runs costs memory.
-    compose(*GROUP2A_PROFILES, "build", "spark", env=env, timeout=3600)
-    compose(*GROUP2A_PROFILES, "build", "hive-metastore", env=env, timeout=3600)
+    for image in images:
+        compose(*GROUP2A_PROFILES, "build", image, env=env, timeout=3600)
     # Storage and its buckets first: on its first start the metastore opens the warehouse
     # bucket and waits for it, so it may start only after init_object_store.py.
     compose(*GROUP2A_PROFILES, "up", "-d", "--wait", "seaweedfs", "platform-meta-db", env=env, timeout=600)
     run_host([sys.executable, "scripts/init_object_store.py"], env=env, timeout=180)
     run_host([sys.executable, "-m", "ingestion.metadata", "migrate"], env=env, timeout=180)
-    compose(*GROUP2A_PROFILES, "up", "-d", "--wait", *GROUP2A_SERVICES, env=env, timeout=1200)
+    compose(*GROUP2A_PROFILES, "up", "-d", "--wait", *services, env=env, timeout=1200)
     check_memory("after start")
     # Iceberg namespaces and an empty silver.policies (PAY-004's reference table), as Spark batch.
     stream_support.spark_one_shot(
@@ -99,6 +109,12 @@ def _start_group2a(env: dict[str, str]) -> None:
     )
     check_memory("after the Spark prepare run")
 
+
+def _start_group2a(env: dict[str, str], services: tuple[str, ...] = GROUP2A_SERVICES) -> None:
+    """The payments stream: payment-db, Debezium, Kafka, stream-payments-cdc, lake and monitoring."""
+    import stream_support
+
+    _start_lake_and_services(env, port_vars=GROUP2A_PORT_VARS, services=services, images=("spark", "hive-metastore"))
     stream_support.configure_payment_cdc(env)
     # Rows that exist before the connector: Debezium's initial snapshot (op r) brings them.
     stream_support.insert_payments(env, BASELINE_PAYMENTS, tag="baseline")
@@ -109,11 +125,34 @@ def _start_group2a(env: dict[str, str]) -> None:
     check_memory("after the stream caught up")
 
 
+def _start_group2b_outbox(env: dict[str, str]) -> None:
+    """The policy outbox: policy-db, policy-service, Debezium, Kafka, stream-policy-events, lake."""
+    import cdc_support
+    import stream_support
+
+    _start_lake_and_services(
+        env,
+        port_vars=GROUP2B_OUTBOX_PORT_VARS,
+        services=GROUP2B_OUTBOX_SERVICES,
+        images=("spark", "hive-metastore", "policy-service"),
+    )
+    # Flyway has created the outbox table by now, so the publication can name it.
+    stream_support.configure_cdc(env, "policy_db")
+    # The connector first (its snapshot finds an empty outbox), then live sales: every outbox row
+    # goes through the event router as an insert, as in production.
+    stream_support.register_connector(env, cdc_support.POLICY_CONNECTOR_FILE)
+    cdc_support.create_policies(env, BASELINE_POLICIES, first_customer=100)
+    stream_support.wait_published(env, {}, BASELINE_POLICIES, timeout=180, topic=cdc_support.POLICY_TOPIC)
+    compose(*GROUP2A_PROFILES, "up", "-d", "--no-deps", "stream-policy-events", env=env, timeout=300)
+    stream_support.wait_caught_up(env, timeout=900, query=cdc_support.POLICY_QUERY, topic=cdc_support.POLICY_TOPIC)
+    check_memory("after the stream caught up")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def chaos_stack(chaos_env: dict[str, str], request: pytest.FixtureRequest):
     """Start the selected group's stack in edl-chaos, prepare it, and always clean it up at the end."""
     group = _selected_group(request.session)
-    profiles = GROUP2A_PROFILES if group == "group2a" else GROUP1_PROFILES
+    profiles = GROUP2A_PROFILES if group in STREAM_GROUPS else GROUP1_PROFILES
     try:
         # Inspect labels before start: anything already labelled edl-chaos must be ours.
         existing = project_containers()
@@ -121,6 +160,10 @@ def chaos_stack(chaos_env: dict[str, str], request: pytest.FixtureRequest):
         _check_identities()
         if group == "group2a":
             _start_group2a(chaos_env)
+        elif group == "group2b_wal":
+            _start_group2a(chaos_env, GROUP2B_WAL_SERVICES)
+        elif group == "group2b_outbox":
+            _start_group2b_outbox(chaos_env)
         elif group == "group1":
             _start_group1(chaos_env)
         else:
