@@ -1188,7 +1188,7 @@ Spark jobs run one at a time across all DAGs, through an Airflow pool (`spark`, 
 | F6 | Duplicate messages | — | Removed by `_record_id` and the version guard | None needed | — |
 | F7 | Malformed CDC event | Parse failure | Sent to the DLQ; the stream continues | Inspect the DLQ; fix; replay with `replay_dlq` | `rb-dlq.md` |
 | F8 | Schema change at the source | Contract-drift check before each table batch (Section 11) | Additive: the batch goes on, alert. Breaking: that entity's extraction halts before Bronze, so its Silver gets nothing new; the watermark holds | Update the contract; the next run reads the held window | `rb-schema-change.md` |
-| F9 | Storage near capacity | Disk usage metric | Alert at 80%; ingestion fails safely at 95% | Run maintenance; shorten retention | `rb-storage.md` |
+| F9 | Storage near capacity | Disk usage metric (`edl:object_storage_used_ratio`) | Alert at 80% (`StorageHigh`). At about 95% the object store stops taking writes (SeaweedFS `-volume.minFreeSpace=5`, checked on a timer: in the M6 test a fast burst reached 99.7% first); a batch then fails without committing and its watermark holds; stored data stays readable | Delete what retention allows, then reclaim the space (SeaweedFS vacuum); rerun | `rb-storage.md` |
 | F10 | Bad transformation logic deployed | Reconciliation or DQ failure | Gold gate blocks the publish | Roll back the code; Iceberg rollback to the previous snapshot; rebuild from Bronze | `rb-rollback.md` |
 | F11 | Claims API slow or rate-limiting (`429`, latency) | Extractor metrics: retries, wait time | Extractor honours `Retry-After`, backs off and resumes from the stored cursor; the batch is slower but complete | Automatic; alert only if the batch misses its SLA | `rb-source-api.md` |
 | F12 | `policy-service` crashes right after committing a policy change | — | The outbox row was committed in the same transaction, so Debezium still publishes the event: nothing is lost. A rolled-back transaction produces no event. | Automatic | `rb-outbox.md` |
@@ -1245,7 +1245,7 @@ One file per source entity, `contracts/<source>/<entity>.yaml` (`crm/customers`,
 | `pg_replication_slots_*` | gauge | slot | postgres_exporter |
 | Spark executor / task failures | — | — | Spark PrometheusServlet |
 | Airflow DAG and task metrics | — | — | Airflow StatsD → statsd-exporter |
-| Object storage capacity | gauge | bucket | Storage metrics endpoint |
+| `SeaweedFS_volumeServer_resource` | gauge | name (data directory), type (`all`, `used`, `free`, `avail`) | SeaweedFS `-metricsPort=9324`, scraped by Prometheus inside the Docker network. The recording rule `edl:object_storage_used_ratio` (`used / all`) is the backend-neutral form the alert uses |
 | `http_server_requests_seconds` | timer (`_count`, `_sum`, `_max`) | service, uri, status | Spring Boot services (Micrometer; no histogram buckets by default) |
 | `hikaricp_connections_*`, `jvm_memory_*`, `jvm_gc_*` | gauge | service | Spring Boot services |
 | `edl_outbox_events_total` | counter | event_type | `policy-service` |
@@ -1273,10 +1273,10 @@ Rules live in `infrastructure/monitoring/prometheus/rules/edl-alerts.yml`; tests
 | `DataApiDown` | `up{service="data-api-service"} == 0` for 5 min while `max_over_time(up[12h]) == 1`: "down; it was up within the last 12 h". Its own alert, because `data-api-service` has no sibling in `query` | critical |
 | `ServiceErrorRateHigh` | 5xx share of `http_server_requests_seconds_count` > 5% for 5 min per service, while the service is up and has traffic | warning |
 | `JvmMemoryHigh` | `jvm_memory_used_bytes / jvm_memory_max_bytes` (area heap) > 90% for 10 min per service | warning |
+| `StorageHigh` | `edl:object_storage_used_ratio > 0.8` for 5 min (built in M6 for F9) | warning |
 | `DeprecatedApiVersionInUse` | `increase(http_server_requests_seconds_count[15m]) > 0` for `customer-service` and `uri=~"/v1/customers.*"`. Not counted: calls refused with 401/403 (no `uri` label), and possibly the first call after a service start | info |
 
 **Gaps (no rule yet; no real metric):**
-- `StorageHigh` — no object-storage capacity metric (SeaweedFS `/metrics` is not scraped). Smallest fix: scrape it, or push a bucket-size gauge from maintenance.
 - `OrphansAging` — no orphan-age metric. Smallest fix: push `edl_orphans_older_than_24h{entity}` from the Silver loader and stream jobs.
 - `DataApiLatencyHigh` — `http_server_requests_seconds_bucket` does not exist: Micrometer exports count, sum and max only. Smallest fix: enable `percentiles-histogram` (or SLO buckets) for `http.server.requests` in `data-api-service` and rebuild its image.
 - Readiness down while running — Prometheus scrapes only `up`; a running service that reports readiness DOWN is not detected. Smallest fix: a Micrometer gauge from `ApplicationAvailability` in `services/common`.
