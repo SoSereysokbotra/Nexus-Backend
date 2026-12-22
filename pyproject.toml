@@ -34,9 +34,11 @@ testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
     "integration: needs running services (e.g. `docker compose --profile lake up -d`); run with `-m integration`",
+    "chaos: M6 failure tests; only in the disposable edl-chaos Compose project; run with `-m chaos`",
 ]
-# Unit tests by default; integration tests are opt-in so a plain `pytest` never needs Docker.
-addopts = "-m 'not integration' -ra"
+# Unit tests by default; integration and chaos tests are opt-in so a plain `pytest` never
+# needs Docker or touches a Compose stack. Chaos tests also need COMPOSE_PROJECT_NAME=edl-chaos.
+addopts = "-m 'not integration and not chaos' -ra"
 
 [tool.ruff]
 # CI runs `ruff check` and `ruff format --check` (spec §14).

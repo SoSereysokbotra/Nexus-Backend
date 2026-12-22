@@ -128,7 +128,7 @@ jobs:
           docker compose --profile spark,catalog,lake run --rm spark /opt/edl/processing/gold/build.py --dataset all
       - name: Unit, Silver DQ/lake checks and Gold reconciliation tests
         run: |
-          uv run pytest -m "not integration" --cov
+          uv run pytest -m "not integration and not chaos" --cov
           uv run pytest -m integration tests/integration/processing tests/integration/gold --cov --cov-append
       - name: Stop Spark, Catalog and Trino and restart Java apps
         run: |
