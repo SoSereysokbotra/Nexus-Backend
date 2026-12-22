@@ -27,7 +27,8 @@ x-airflow-env: &airflow-env
   AIRFLOW__API__PORT: "8080"
   PYTHONPATH: /opt/edl
   PYTHONDONTWRITEBYTECODE: "1"
-  COMPOSE_PROJECT_NAME: edl
+  # Inherit the host Compose project (edl by default; edl-chaos for chaos runs).
+  COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-edl}
   # Source databases, reached by service name on the compose network.
   CRM_DB_HOST: crm-db
   CRM_DB_HOST_PORT: "5432"

@@ -31,6 +31,8 @@ import boto3
 import httpx
 from botocore.config import Config
 
+from orchestration.common import compose_project
+
 DEFAULT_CONNECT_URL = "http://kafka-connect:8083"
 DEFAULT_STALE_SECONDS = 300
 DEFAULT_MAX_LAG = 10_000
@@ -151,6 +153,8 @@ def kafka_latest_offsets(topic: str, *, runner: Callable[[list[str]], str] | Non
     command = [
         "docker",
         "compose",
+        "-p",
+        compose_project(),
         "exec",
         "-T",
         "kafka",
@@ -253,7 +257,7 @@ def stream_container_running(service: str) -> bool:
     """Whether the compose container for a stream service is running."""
     profiles = ["--profile", "streaming", "--profile", "streaming-jobs"]
     listed = subprocess.run(
-        ["docker", "compose", *profiles, "ps", "--status", "running", "-q", service],
+        ["docker", "compose", "-p", compose_project(), *profiles, "ps", "--status", "running", "-q", service],
         cwd="/opt/edl",
         capture_output=True,
         text=True,
@@ -271,7 +275,7 @@ def _restart_compose(service: str) -> None:
     """
     profiles = ["--profile", "streaming", "--profile", "streaming-jobs"]
     listed = subprocess.run(
-        ["docker", "compose", *profiles, "ps", "-a", "-q", service],
+        ["docker", "compose", "-p", compose_project(), *profiles, "ps", "-a", "-q", service],
         cwd="/opt/edl",
         capture_output=True,
         text=True,

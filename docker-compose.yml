@@ -5,7 +5,7 @@
 # Profile files live in infrastructure/compose/ and are added here as their
 # milestone step lands. Storage is selected by STORAGE_BACKEND (ADR-002).
 
-name: edl
+name: ${COMPOSE_PROJECT_NAME:-edl}
 
 include:
   - infrastructure/compose/storage-${STORAGE_BACKEND:-seaweedfs}.yml

@@ -40,12 +40,27 @@ def test_extract_command_has_contract_and_optional_window():
     assert '--pipeline-run-id "manual__1"' in command
 
 
-def test_spark_command_uses_spark_runner_and_optional_role():
+def test_spark_command_uses_spark_runner_and_optional_role(monkeypatch):
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
     command = common.spark_cmd("processing/silver/build.py", "--tables", "customers")
-    assert "docker compose exec -T spark-runner" in command
+    assert "docker compose -p edl exec -T spark-runner" in command
     assert "/usr/local/bin/edl-spark-submit /opt/edl/processing/silver/build.py --tables customers" in command
     maintenance = common.spark_cmd("processing/streaming/maintenance.py", "--tables", "all", role="MAINTENANCE")
     assert "-e SPARK_STORAGE_ROLE=MAINTENANCE spark-runner" in maintenance
+
+
+def test_compose_project_is_inherited_and_passed_explicitly(monkeypatch):
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
+    assert common.compose_project() == "edl"
+    assert common.compose_cmd("exec", "-T", "spark-runner") == "docker compose -p edl exec -T spark-runner"
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "edl-chaos")
+    assert common.compose_project() == "edl-chaos"
+    assert "docker compose -p edl-chaos exec -T spark-runner" in common.spark_cmd("processing/silver/build.py")
+
+
+def test_airflow_inherits_the_compose_project_name():
+    compose = yaml.safe_load((REPO_ROOT / "infrastructure/compose/orchestration.yml").read_text(encoding="utf-8"))
+    assert compose["x-airflow-env"]["COMPOSE_PROJECT_NAME"] == "${COMPOSE_PROJECT_NAME:-edl}"
 
 
 def test_reconciliation_fails_instead_of_skipping_without_trino():

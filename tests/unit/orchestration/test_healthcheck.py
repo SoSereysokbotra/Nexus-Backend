@@ -153,10 +153,33 @@ def test_restart_compose_restarts_existing_container(monkeypatch):
         return Result()
 
     monkeypatch.setattr(hc.subprocess, "run", fake_run)
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
     hc._restart_compose("stream-payments-cdc")
-    assert calls[0][:6] == ["docker", "compose", "--profile", "streaming", "--profile", "streaming-jobs"]
+    assert calls[0][:8] == ["docker", "compose", "-p", "edl", "--profile", "streaming", "--profile", "streaming-jobs"]
     assert calls[0][-2:] == ["-q", "stream-payments-cdc"]
     assert calls[1] == ["docker", "restart", "abc123"]
+
+
+def test_compose_commands_pass_the_chaos_project(monkeypatch):
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "edl-chaos")
+    commands: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+
+        class Result:
+            stdout = "abc123\n"
+            returncode = 0
+
+        return Result()
+
+    monkeypatch.setattr(hc.subprocess, "run", fake_run)
+    hc.kafka_latest_offsets("topic")
+    hc.stream_container_running("stream-payments-cdc")
+    hc._restart_compose("stream-payments-cdc")
+    compose = [command for command in commands if command[:2] == ["docker", "compose"]]
+    assert len(compose) == 3
+    assert all(command[:4] == ["docker", "compose", "-p", "edl-chaos"] for command in compose)
 
 
 def test_restart_compose_fails_cleanly_without_container(monkeypatch):

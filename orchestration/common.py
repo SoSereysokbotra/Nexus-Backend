@@ -6,9 +6,14 @@ without Airflow installed. Airflow-specific helpers are in ``orchestration.defau
 
 from __future__ import annotations
 
+import os
 from datetime import timedelta
 
 REPO = "/opt/edl"
+DEFAULT_COMPOSE_PROJECT = "edl"
+# The Compose project every nested command acts on. Airflow sets COMPOSE_PROJECT_NAME from the
+# host project (infrastructure/compose/orchestration.yml); chaos runs must use edl-chaos.
+COMPOSE_PROJECT_ENV = "COMPOSE_PROJECT_NAME"
 SPARK_RUNNER = "spark-runner"
 SPARK_SUBMIT = "/usr/local/bin/edl-spark-submit"
 # Every Spark job starts its driver in the one spark-runner container, whose memory holds a single
@@ -116,11 +121,21 @@ def external_cmd(*, pipeline_run_id: str | None = None) -> str:
     return command
 
 
+def compose_project() -> str:
+    """The Compose project name for nested commands; defaults to edl."""
+    return os.environ.get(COMPOSE_PROJECT_ENV, "").strip() or DEFAULT_COMPOSE_PROJECT
+
+
+def compose_cmd(*args: str) -> str:
+    """A host Compose command with an explicit project, so it can never act on another stack."""
+    return "docker compose -p " + compose_project() + " " + " ".join(args)
+
+
 def spark_cmd(script: str, *args: str, role: str | None = None) -> str:
     """Run a Spark job in the long-lived spark-runner container (see spark.yml)."""
     role_flag = f"-e SPARK_STORAGE_ROLE={role} " if role else ""
     tail = " ".join(args)
-    return f"cd {REPO} && docker compose exec -T {role_flag}{SPARK_RUNNER} {SPARK_SUBMIT} {REPO}/{script}" + (
+    return f"cd {REPO} && {compose_cmd('exec', '-T')} {role_flag}{SPARK_RUNNER} {SPARK_SUBMIT} {REPO}/{script}" + (
         f" {tail}" if tail else ""
     )
 
