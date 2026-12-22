@@ -165,7 +165,7 @@ To stop everything, run `docker compose --profile lake --profile apps down`. Add
 | Grafana dashboards: JSON, datasource and every PromQL query | `uv run python scripts/check_dashboards.py` | the `monitoring` profile |
 | Python integration tests: object-store conformance, roles, generator, extractors | `uv run pytest -m integration` | the quick start, steps 1–6 |
 | M4 streaming checks (duplicates, order, replay, DLQ, quarantine, compaction, cutover, batch equivalence) | `uv run pytest -m integration tests/integration/streaming` | the lake, sources, apps, catalog and streaming profiles; Spark container |
-| End-to-end suite: seed to Gold, Gold reconciled with the sources, DQ against the defect manifest, rerun idempotency | `uv run scripts/run_e2e.py` (add `--s3-port 19000` if port 9000 is taken) | Docker with about 2.5 GiB free; it creates its own `edl-e2e` project and removes it at the end (about 10 minutes) |
+| End-to-end suite: seed to Gold, Gold reconciled with the sources, DQ against the defect manifest, the Data API (`/360` p95, PII masking, audit log, contract), rerun idempotency | `uv run scripts/run_e2e.py` (add `--s3-port 19000` if port 9000 is taken) | Docker with about 2.5 GiB free; it creates its own `edl-e2e` project and removes it at the end (about 12 minutes) |
 
 CI (`.github/workflows/ci.yml`) runs the first three rows on every push. On pull requests,
 and when started by hand (Actions → CI → **Run workflow**), it runs everything: `verify`, the API diff, the image builds, and the integration tests
