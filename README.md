@@ -157,7 +157,7 @@ To stop everything, run `docker compose --profile lake --profile apps down`. Add
 
 | What | Command | Needs |
 |---|---|---|
-| Python unit and contract tests | `uv run pytest` | nothing running |
+| Python unit and contract tests | `uv run pytest` (run `uv sync --group spark` once to include the Spark unit tests) | nothing running; the Spark unit tests need Java 17+ and skip without PySpark |
 | Lint, format, types | `uv run ruff check`, `uv run ruff format --check`, `uv run mypy` | nothing running |
 | Only the S3 API outside `infrastructure/` | `uv run python scripts/check_storage_portability.py` | nothing running |
 | Java build, unit and Testcontainers tests, coverage | `cd services && ./mvnw -B -ntp verify` (`mvnw.cmd` in PowerShell) | Docker |
