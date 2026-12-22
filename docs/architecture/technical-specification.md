@@ -1865,7 +1865,7 @@ A milestone is **done** only when its acceptance criteria are demonstrated, its 
 - [x] All thirteen failure scenarios executed, with outcomes recorded in `docs/runbooks/`. *Done in M6 (2026-12-22), chaos groups 1–4 in `tests/chaos/`.*
 - [ ] Data API: `/v1/customers/{id}/360` p95 measured on warm and cold cache and reported; the `analyst` role never receives unmasked PII (test); every PII access appears in the audit log.
 - [ ] Coverage ≥ 80% on the target packages; E2E suite green. *E2E part done in M6 (2026-12-22): `scripts/run_e2e.py` passed locally, 9 tests in 9.3 min, at most 2.1 GiB: the seven reconciliation tests, the DQ manifest test, and a rebuild of Silver and Gold that left all 16 tables' row counts and checksums unchanged (`quarantined_at` aside: it records the last write, by design). Coverage on the target packages still open.*
-- [ ] A demo script exists that shows a live CDC event moving from Postgres to Gold, plus a recovery from a failure, in under 10 minutes.
+- [x] A demo script exists that shows a live CDC event moving from Postgres to Gold, plus a recovery from a failure, in under 10 minutes. *Done in M6 (2026-12-22): [demo.md](../runbooks/demo.md) and `scripts/demo.py`. A payment completed through the Payment service reached Silver in 39.3 s and 29.7 s and Gold in 75.1 s and 73.0 s; the stream was killed, a second payment waited in Kafka and arrived once after the restart (no duplicate). Whole demo 3.9 and 3.1 min in two rehearsals; preparing the lake takes about 8 min beforehand.*
 - [ ] Superset (`bi` profile) shows the example dashboard after a fresh start; the `superset` Trino user is refused on Silver and Bronze (test); the `analyst` login cannot change the database connection or datasets.
 
 ### M7 — Hadoop and Cloud
