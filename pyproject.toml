@@ -35,10 +35,11 @@ pythonpath = ["."]
 markers = [
     "integration: needs running services (e.g. `docker compose --profile lake up -d`); run with `-m integration`",
     "chaos: M6 failure tests; only in the disposable edl-chaos Compose project; run with `-m chaos`",
+    "e2e: end-to-end suite (spec §14); only inside `scripts/run_e2e.py`, on the lake it builds",
 ]
-# Unit tests by default; integration and chaos tests are opt-in so a plain `pytest` never
+# Unit tests by default; integration, chaos and E2E tests are opt-in so a plain `pytest` never
 # needs Docker or touches a Compose stack. Chaos tests also need COMPOSE_PROJECT_NAME=edl-chaos.
-addopts = "-m 'not integration and not chaos' -ra"
+addopts = "-m 'not integration and not chaos and not e2e' -ra"
 
 [tool.ruff]
 # CI runs `ruff check` and `ruff format --check` (spec §14).
