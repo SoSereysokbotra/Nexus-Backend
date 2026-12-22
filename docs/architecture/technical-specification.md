@@ -1187,7 +1187,7 @@ Spark jobs run one at a time across all DAGs, through an Airflow pool (`spark`, 
 | F5 | Spark batch job crash mid-write | Task failure | Iceberg commit never happens, so readers see the previous snapshot | Airflow retry | `rb-batch-failure.md` |
 | F6 | Duplicate messages | — | Removed by `_record_id` and the version guard | None needed | — |
 | F7 | Malformed CDC event | Parse failure | Sent to the DLQ; the stream continues | Inspect the DLQ; fix; replay with `replay_dlq` | `rb-dlq.md` |
-| F8 | Schema change at the source | Contract-drift check (Section 11) | Additive: auto-landed in Bronze, alert. Breaking: that entity's Silver load halts | Update the contract, then backfill | `rb-schema-change.md` |
+| F8 | Schema change at the source | Contract-drift check before each table batch (Section 11) | Additive: the batch goes on, alert. Breaking: that entity's extraction halts before Bronze, so its Silver gets nothing new; the watermark holds | Update the contract; the next run reads the held window | `rb-schema-change.md` |
 | F9 | Storage near capacity | Disk usage metric | Alert at 80%; ingestion fails safely at 95% | Run maintenance; shorten retention | `rb-storage.md` |
 | F10 | Bad transformation logic deployed | Reconciliation or DQ failure | Gold gate blocks the publish | Roll back the code; Iceberg rollback to the previous snapshot; rebuild from Bronze | `rb-rollback.md` |
 | F11 | Claims API slow or rate-limiting (`429`, latency) | Extractor metrics: retries, wait time | Extractor honours `Retry-After`, backs off and resumes from the stored cursor; the batch is slower but complete | Automatic; alert only if the batch misses its SLA | `rb-source-api.md` |
@@ -1202,16 +1202,16 @@ Each scenario gets an **automated or scripted chaos test** in M6 (for example `d
 
 | Change at source | Bronze | Silver | Alert |
 |---|---|---|---|
-| New optional column or field | Landed automatically (Parquet per-file schema; raw JSON for Mongo) | Ignored until the contract maps it; then Iceberg `ADD COLUMN` and a backfill from Bronze | Info: "unmapped field detected" |
-| Column removed | Landed (column absent) | Load **halts** for that entity if the column is required; continues if optional | Critical |
-| Type widened (e.g. INT → BIGINT) | Landed | Iceberg supports type promotion; contract bump | Warning |
-| Type changed incompatibly / renamed | Landed | Load **halts** for that entity | Critical |
+| New optional column or field | Tables: not landed until the contract maps it (the extractor selects contract columns), then a window replay of the extractor. Mongo: landed in `_raw_document` | Ignored until the contract maps it; then Iceberg `ADD COLUMN` and a backfill | Info: `SchemaDriftUnmappedColumn` |
+| Column removed | Optional: landed as NULL. Required (non-nullable, key or watermark): the batch **halts** before Bronze, FAILED, watermark unchanged | Gets nothing new while halted | Critical: `SchemaDriftBreaking` |
+| Type widened (e.g. INT → BIGINT, or a decimal's precision with the same scale) | Landed under the contract type; a value that no longer fits fails the batch safely | Iceberg supports type promotion; contract bump | Warning: `SchemaDriftCompatibleType` |
+| Type changed incompatibly / renamed | The batch **halts** before Bronze (a rename shows as removed plus added) | Gets nothing new while halted | Critical: `SchemaDriftBreaking` |
 | New API version (built: `customer-service` `/v2`, strict email validation) | None for customers: the lake extracts them from `crm_db`, not through the API. v1 keeps working, is marked deprecated in OpenAPI, and sends `Deprecation`, `Sunset` and `Link` headers (`nexus.api.deprecation.*`: deprecated 2026-12-21, sunset 2027-06-30). Nothing switches off at the sunset date | Move API callers to v2 (`docs/runbooks/rb-api-deprecation.md`). For a source extracted through its API (claims), the extractor stays on the old version until its contract is upgraded | Info: `DeprecatedApiVersionInUse` (§12.2) |
 | New outbox event version (`event_version` 2) | Landed (payload stored as-is) | Consumers handle every version listed in the contract; unknown versions fail `EVT-002` and are quarantined | Warning |
 
 Flyway migrations in the services are the **origin** of source schema changes. A migration that changes a column the lake reads must be accompanied by a contract update in the same pull request. A CI check compares the Flyway schema with `contracts/` and fails on a mismatch.
 
-Contracts (`contracts/*.yaml`) carry a version. Every Bronze record stores `_contract_version`. A drift check compares each batch's actual schema with the contract before the Silver load.
+Contracts (`contracts/*.yaml`) carry a version. Every Bronze record stores `_contract_version`. **Drift check (as built in M6):** before each batch of a PostgreSQL table source, the extractor compares the table's `information_schema.columns` with the contract (`ingestion/drift.py`) and pushes `edl_schema_drift_columns{source, entity, change}` (zeros included, so the alerts clear). A breaking change stops the batch before anything is written, so Bronze never holds rows that do not match the `_contract_version` they carry, and nothing is lost: the source still has the rows, and the next run after the contract update reads the held window. Document sources (claims) are not checked by it; their drift lands in `_raw_document` and the live claims contract test samples documents. Found missing by the M6 F8 plan; tested live by the F8 chaos test (`rb-schema-change.md`).
 
 ### 11.1 Contract files (as built in M1)
 
@@ -1237,6 +1237,7 @@ One file per source entity, `contracts/<source>/<entity>.yaml` (`crm/customers`,
 | `edl_pipeline_last_success_timestamp` | gauge | pipeline | All pipelines (via Pushgateway); used for freshness alerts |
 | `edl_dq_records_last_run` | gauge | entity, rule_id, outcome (`passed`, `failed`), severity (`error`, `warn`) | DQ engine (last run, via Pushgateway) |
 | `edl_quarantine_open` | gauge | entity | DQ engine (via Pushgateway) |
+| `edl_schema_drift_columns` | gauge | source, entity, change (`added`, `compatible`, `removed`, `changed`) | Extractor drift check before each table batch (last run, zeros included, via Pushgateway; §11) |
 | `edl_stream_event_latency_seconds` | summary | stream | Streaming job: `ingested_at − source ts_ms` of the last micro-batch (p50, p95, count, sum, via Pushgateway) |
 | `edl_stream_lag_events` | gauge | stream | Spark streaming jobs: Kafka source progress `maxOffsetsBehindLatest` (via Pushgateway) |
 | `edl_stream_last_progress_timestamp` | gauge | stream | Spark streaming jobs: time of the last progress report, or of the last idle report while there is no new data (via Pushgateway). Spark 3.5+ reports an idle query through `onQueryIdle`, not a progress event, so an idle stream also pushes this, with lag 0; otherwise `StreamingStalled` would fire on a quiet but healthy stream (found by the M6 F4 chaos test) |
@@ -1263,6 +1264,9 @@ Rules live in `infrastructure/monitoring/prometheus/rules/edl-alerts.yml`; tests
 | `ConsumerLagHigh` | `edl_stream_lag_events > 10000` for 5 min, guarded by `time() − edl_stream_last_progress_timestamp < 300`. Spark streams set no Kafka consumer group, so `kafka_consumergroup_lag` has no series for them | warning |
 | `StreamingStalled` | `time() − edl_stream_last_progress_timestamp > 300` for 5 min, guarded by `kafka_brokers > 0` (Kafka up = `streaming` profile on) | critical |
 | `ReplicationSlotWALHigh` | `pg_replication_slots_pg_wal_lsn_diff > 1e9` for 5 min | critical |
+| `SchemaDriftBreaking` | `edl_schema_drift_columns{change=~"removed|changed"} > 0` per source and entity, pushed by the extractor before each table batch (§11) | critical |
+| `SchemaDriftCompatibleType` | `edl_schema_drift_columns{change="compatible"} > 0` | warning |
+| `SchemaDriftUnmappedColumn` | `edl_schema_drift_columns{change="added"} > 0` | info |
 | `DQErrorRateHigh` | error-severity rejection rate per entity > 5% in the last pushed batch (`edl_dq_records_last_run` with the new `severity` label), guarded by `push_time_seconds{job="edl_dq"}` under 2 h | critical |
 | `PipelineSlow` | `edl_batch_duration_seconds > 2 × quantile_over_time(0.5, ... [7d])` (`stage!="stream"`), silent until the series existed 7 days ago. Time-weighted approximation: the Pushgateway gauge holds the last value between runs | warning |
 | `SourceServiceDown` | `up{job="spring-boot"} == 0` for 5 min while a sibling in `apps` (`customer`, `policy`, `payment`, `claims`) is up. 5 min, not 2 min: startup on the 6 GiB laptop can take longer | critical |
