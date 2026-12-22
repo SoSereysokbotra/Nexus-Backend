@@ -435,7 +435,13 @@ def add_progress_listener(spark: SparkSession, stream_name: str) -> None:
             )
 
         def onQueryIdle(self, event: object) -> None:
-            pass
+            # Spark 3.5+ reports an idle query here, not in onQueryProgress: still alive.
+            raw_ts = getattr(event, "timestamp", None)
+            try:
+                idle_ts = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                idle_ts = time.time()
+            metrics.record_stream_idle(stream_name, idle_ts=idle_ts)
 
         def onQueryTerminated(self, event: object) -> None:
             pass

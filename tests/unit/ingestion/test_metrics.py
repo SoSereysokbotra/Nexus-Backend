@@ -142,6 +142,25 @@ def test_record_dq_labels_each_rule_with_its_severity(monkeypatch):
     assert any(s.name == "edl_quarantine_open" and s.value == 4 for s in samples)
 
 
+def test_an_idle_stream_reports_progress_and_zero_lag_only(monkeypatch):
+    pushes: list[tuple[str, list[metrics.Sample], dict[str, str] | None]] = []
+
+    def fake_push(job, samples, *, grouping=None, base_url=None):
+        pushes.append((job, list(samples), dict(grouping or {})))
+        return True
+
+    monkeypatch.setattr(metrics, "push", fake_push)
+    metrics.record_stream_idle("stream_payments_cdc", idle_ts=1797900000.5)
+    # One push, to the progress group only: the pipeline group keeps its last batch duration.
+    assert [(job, grouping) for job, _, grouping in pushes] == [
+        (metrics.STREAM_PROGRESS_JOB, {"stream": "stream_payments_cdc"})
+    ]
+    assert [(s.name, s.value) for s in pushes[0][1]] == [
+        ("edl_stream_last_progress_timestamp", 1797900000.5),
+        ("edl_stream_lag_events", 0),
+    ]
+
+
 def test_a_successful_push_clears_the_failure_skip(monkeypatch):
     monkeypatch.setenv(metrics.PUSHGATEWAY_URL_ENV, "http://pushgateway:9091")
     now = [1000.0]

@@ -230,3 +230,15 @@ def record_stream_progress(
         progress_samples.append(Sample("edl_stream_lag_events", lag_events))
     push(STREAM_PROGRESS_JOB, progress_samples, grouping={"stream": stream})
     record_pipeline(pipeline_name("stream", stream), duration_s, stage="stream", success=True)
+
+
+def record_stream_idle(stream: str, *, idle_ts: float) -> None:
+    """An idle stream is alive and caught up: progress now, lag 0 (spec §12.1).
+
+    Since Spark 3.5 an idle query reports ``QueryIdleEvent`` instead of a progress event, so
+    without this push ``edl_stream_last_progress_timestamp`` stops while the stream is healthy
+    and ``StreamingStalled`` fires on a quiet stream (found by the M6 F4 chaos test). Only the
+    progress group is replaced: the pipeline group keeps its last real batch duration.
+    """
+    samples = [Sample("edl_stream_last_progress_timestamp", idle_ts), Sample("edl_stream_lag_events", 0)]
+    push(STREAM_PROGRESS_JOB, samples, grouping={"stream": stream})

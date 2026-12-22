@@ -1239,7 +1239,7 @@ One file per source entity, `contracts/<source>/<entity>.yaml` (`crm/customers`,
 | `edl_quarantine_open` | gauge | entity | DQ engine (via Pushgateway) |
 | `edl_stream_event_latency_seconds` | summary | stream | Streaming job: `ingested_at − source ts_ms` of the last micro-batch (p50, p95, count, sum, via Pushgateway) |
 | `edl_stream_lag_events` | gauge | stream | Spark streaming jobs: Kafka source progress `maxOffsetsBehindLatest` (via Pushgateway) |
-| `edl_stream_last_progress_timestamp` | gauge | stream | Spark streaming jobs: time of the last progress report (via Pushgateway) |
+| `edl_stream_last_progress_timestamp` | gauge | stream | Spark streaming jobs: time of the last progress report, or of the last idle report while there is no new data (via Pushgateway). Spark 3.5+ reports an idle query through `onQueryIdle`, not a progress event, so an idle stream also pushes this, with lag 0; otherwise `StreamingStalled` would fire on a quiet but healthy stream (found by the M6 F4 chaos test) |
 | `kafka_consumergroup_lag` | gauge | topic, group | kafka-exporter |
 | `pg_replication_slots_*` | gauge | slot | postgres_exporter |
 | Spark executor / task failures | — | — | Spark PrometheusServlet |
