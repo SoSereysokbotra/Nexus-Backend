@@ -1,0 +1,16 @@
+{
+  "started_at": "2026-12-22T11:04:56+00:00",
+  "bad_run": {
+    "run_id": "4aab1da35b0a4777",
+    "rows_read": 23328,
+    "rows_quarantined": 23327,
+    "error_rate": 1.0
+  },
+  "alert": {
+    "alertname": "DQErrorRateHigh",
+    "entity": "policies",
+    "severity": "critical"
+  },
+  "good_run_error_rate": 0.002958,
+  "cleared_after_the_good_run": true
+}

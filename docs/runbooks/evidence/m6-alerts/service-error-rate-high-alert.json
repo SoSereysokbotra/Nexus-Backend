@@ -1,0 +1,13 @@
+{
+  "started_at": "2026-12-22T11:06:53+00:00",
+  "fired_at": "2026-12-22T11:13:15+00:00",
+  "requests_by_status": {
+    "503": 158
+  },
+  "alert": {
+    "alertname": "ServiceErrorRateHigh",
+    "service": "data-api-service",
+    "severity": "warning"
+  },
+  "answers_200_after_trino_started": true
+}

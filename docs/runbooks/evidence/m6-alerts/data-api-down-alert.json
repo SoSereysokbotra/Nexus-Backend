@@ -1,0 +1,12 @@
+{
+  "started_at": "2026-12-22T11:13:15+00:00",
+  "alert": {
+    "alertname": "DataApiDown",
+    "instance": "data-api-service:8080",
+    "job": "spring-boot",
+    "service": "data-api-service",
+    "severity": "critical"
+  },
+  "answers_200_after_start": true,
+  "cleared_after_start": true
+}

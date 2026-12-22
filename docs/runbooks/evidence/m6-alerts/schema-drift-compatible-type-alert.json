@@ -1,0 +1,16 @@
+{
+  "started_at": "2026-12-22T11:03:29+00:00",
+  "change": "ALTER COLUMN premium_amount TYPE numeric(14,2), then back to numeric(12,2)",
+  "extraction_while_widened": {
+    "batch_id": "1287b87ee36e2e2d",
+    "status": "COMMITTED",
+    "rows": 1
+  },
+  "alert": {
+    "alertname": "SchemaDriftCompatibleType",
+    "entity": "policies",
+    "severity": "warning",
+    "source": "policy"
+  },
+  "cleared_after_restore": true
+}

@@ -1,0 +1,7 @@
+captured_at_utc: 2026-12-22T11:04:56+00:00
+alert_name: SchemaDriftCompatibleType
+state: firing
+active_at: 2026-12-22T11:03:47.071361564Z
+value: 1e+00
+labels: {"alertname": "SchemaDriftCompatibleType", "entity": "policies", "severity": "warning", "source": "policy"}
+context: M6 alert evidence: policies.premium_amount numeric(12,2) -> numeric(14,2) at the source (edl-chaos)

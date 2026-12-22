@@ -1,0 +1,7 @@
+captured_at_utc: 2026-12-22T11:19:38+00:00
+alert_name: DataApiDown
+state: firing
+active_at: 2026-12-22T11:13:29.305828801Z
+value: 0e+00
+labels: {"alertname": "DataApiDown", "instance": "data-api-service:8080", "job": "spring-boot", "service": "data-api-service", "severity": "critical"}
+context: M6 alert evidence: data-api-service stopped for more than 5 minutes (edl-chaos)

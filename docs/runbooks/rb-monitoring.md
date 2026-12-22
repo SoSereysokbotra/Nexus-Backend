@@ -221,6 +221,35 @@ MSYS_NO_PATHCONV=1 docker run --rm --entrypoint amtool \
 | `DeprecatedApiVersionInUse` | info | `customer-service` served any `/v1/customers*` request in the last 15 min (`sum by (service) (increase(http_server_requests_seconds_count{job="spring-boot", service="customer-service", uri=~"/v1/customers.*"}[15m])) > 0`) | Move the caller to `/v2/customers` (`rb-api-deprecation.md`). The simulator uses v1 by default, so this alert is expected on normal simulator runs. Requests refused with 401/403 are not counted, and the first request after a service start can be missed. |
 | `JvmMemoryHigh` | warning | Heap usage of a Spring Boot service is over 90% of the max for 10 min | Check `docker stats`, the service log and recent load; restart the service only if it is stuck. |
 
+### Evidence that each alert fires (M6)
+
+Spec §18 M6 asks that every alert in §12.2 fires at least once in a test or chaos scenario. All
+live runs used the disposable `edl-chaos` project with the real rules and thresholds. Evidence
+files are under `docs/runbooks/evidence/`.
+
+| Alert | How it was triggered | Evidence |
+|---|---|---|
+| `PipelineStale` | Synthetic only: promtool rule tests (`tests/edl-alerts.test.yml`). Live it needs the Airflow heartbeat and a pipeline more than 2 h late | Rule tests |
+| `PipelineSlow` | Synthetic only: rule tests. Live it needs 7 days of run history | Rule tests |
+| `ConsumerLagHigh` | Synthetic only: rule tests. Live it needs a stream that keeps reporting progress while over 10,000 events behind; a Kafka outage (F2) stops progress, so it does not fire there | Rule tests |
+| `StreamingStalled` | Live, F4: `stream-payments-cdc` stopped with changes waiting in Kafka; fired 610 s after the stop | `m6-group2/streaming-stalled-alert.txt` |
+| `ReplicationSlotWALHigh` | Live, F3: Kafka Connect stopped while the slot held more than 1 GB of WAL | `m6-group2/replication-slot-wal-alert.txt` |
+| `DQErrorRateHigh` | Live: a bad Silver deploy (as in F10), error rate 100% | `m6-alerts/dq-error-rate-high-alert.txt` |
+| `SchemaDriftBreaking` | Live, F8: a required column renamed at the source | `m6-group3/schema-drift-breaking-alert.txt` |
+| `SchemaDriftCompatibleType` | Live: `premium_amount` widened from `numeric(12,2)` to `numeric(14,2)` at the source | `m6-alerts/schema-drift-compatible-type-alert.txt` |
+| `SchemaDriftUnmappedColumn` | Live, F8: a column added at the source | `m6-group3/f8-schema-drift.json` (`additive.alert`) |
+| `StorageHigh` | Live, F9: the object store's disk (a bounded 256 MiB tmpfs) filled past 80% | `m6-group4/storage-high-alert.txt` |
+| `SourceServiceDown` | Live, Group 1: `claims-service` stopped while `customer-service` stayed up | `m6-group1/source-service-down-alert.txt` |
+| `DataApiDown` | Live: `data-api-service` stopped for more than 5 minutes | `m6-alerts/data-api-down-alert.txt` |
+| `ServiceErrorRateHigh` | Live: Trino stopped while a client asked an uncached question every 2 s (158 answers `503`) | `m6-alerts/service-error-rate-high-alert.txt` |
+| `DeprecatedApiVersionInUse` | Live, Group 1: the generator's simulator calling the v1 customers API | `m6-group1/deprecated-api-version-in-use-alert.txt` |
+| `JvmMemoryHigh` | Synthetic only: rule tests. Live it needs a heap over 90% for 10 minutes | Rule tests |
+
+11 of the 15 alerts fired live; the other 4 are covered by promtool rule tests only. The live
+runs for `DQErrorRateHigh`, `SchemaDriftCompatibleType`, `DataApiDown` and
+`ServiceErrorRateHigh` are `tests/chaos/test_m6_alert_evidence.py` (2026-12-22), and each alert
+cleared again after the recovery step.
+
 ### Guards and trade-offs
 
 - **Deprecated API version.** `DeprecatedApiVersionInUse` is `info` only. It uses the
