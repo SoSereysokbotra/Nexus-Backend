@@ -377,6 +377,7 @@ def _process_batch(
         # A snapshot read (op r) carries the time of the snapshot, not of a change.
         changes = good.filter(F.col("_op") != F.lit("r"))
         source_time = F.col("_source_ts_ms").cast("double") / F.lit(1000.0)
+        latency = common.latency_summary(changes, event_epoch_seconds=source_time)
         metrics = {
             "good": good_count,
             "dlq": dlq_count,
@@ -384,7 +385,7 @@ def _process_batch(
             "silver_upserted": valid_count,
             "quarantined": quarantined_count,
             "failed_by_rule": failed_by_rule,
-            "latency": common.latency_summary(changes, event_epoch_seconds=source_time),
+            "latency": latency,
             "latency_to_silver": common.latency_summary(
                 changes, event_epoch_seconds=source_time, until=F.lit(silver_committed_at)
             ),
@@ -392,7 +393,7 @@ def _process_batch(
         common.log_batch_event(query_name, epoch_id, metrics)
         common.publish_batch_metrics(
             query_name,
-            latency=metrics["latency"],
+            latency=latency,
             entity=contract.source_entity,
             counts=counts,
             quarantine_open=engine.quarantine_open_count(spark, spec.quarantine_table),
@@ -434,10 +435,15 @@ def run_stream(
         starting_offsets=starting_offsets,
         max_offsets_per_trigger=max_offsets_per_trigger,
     )
+
+    def run_batch(batch_df: DataFrame, epoch_id: int) -> None:
+        # foreachBatch ignores a return value; the batch's metrics are logged inside.
+        process_batch(batch_df, epoch_id, stream=common.stream_id(batch_df))
+
     writer = (
         stream_df.writeStream.queryName(QUERY_NAME)
         .option("checkpointLocation", common.checkpoint_path(QUERY_NAME))
-        .foreachBatch(lambda batch_df, epoch_id: process_batch(batch_df, epoch_id, stream=common.stream_id(batch_df)))
+        .foreachBatch(run_batch)
     )
     trigger = writer.trigger(availableNow=True) if once else writer.trigger(processingTime=f"{trigger_seconds} seconds")
     common.add_progress_listener(spark, QUERY_NAME)
