@@ -1,0 +1,39 @@
+# End-to-end suite (spec §14): nightly, and by hand before a milestone sign-off ("Run workflow"
+# on the Actions page). scripts/run_e2e.py builds the lake from empty volumes (seed, Bronze,
+# Silver, Gold), reconciles Gold with the sources, checks DQ against the defect manifest,
+# rebuilds Silver and Gold and compares counts and checksums, then removes the stack.
+
+name: E2E
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: E2E (seed to Gold, reconciliation, DQ manifest, idempotency)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Configure and install
+        run: |
+          cp .env.example .env
+          uv sync --locked
+      - name: Object-store identities and Metastore config
+        run: |
+          uv run scripts/init_storage_identities.py
+          uv run scripts/init_metastore_config.py
+      - name: Run the E2E suite
+        run: uv run scripts/run_e2e.py
