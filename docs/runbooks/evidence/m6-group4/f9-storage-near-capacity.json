@@ -1,0 +1,91 @@
+{
+  "scenario": "F9 object store disk near capacity (SeaweedFS on a 256 MiB tmpfs)",
+  "started_at": "2026-12-22T10:37:33+00:00",
+  "disk_at_start": {
+    "size_bytes": 268435456,
+    "used_bytes": 229376,
+    "ratio": 0.0009
+  },
+  "batch_before_filling": {
+    "batch": "cbc1d38f98aecd11",
+    "rows": 25
+  },
+  "over_80_percent": {
+    "filler_objects": 209,
+    "disk_ratio": 0.8205,
+    "alert": {
+      "alertname": "StorageHigh",
+      "instance": "seaweedfs:9324",
+      "severity": "warning"
+    },
+    "alert_active_at": "2026-12-22T10:39:24.058573172Z",
+    "extraction": {
+      "batch": "a8d7b4c243b4a4ab",
+      "status": "COMMITTED",
+      "rows": 30
+    }
+  },
+  "write_refused": {
+    "filler_bucket": {
+      "bucket": "chaos-fill",
+      "objects_written": 45,
+      "last_accepted": {
+        "size_bytes": 268435456,
+        "used_bytes": 267669504,
+        "ratio": 0.9971
+      },
+      "at_refusal": {
+        "size_bytes": 268435456,
+        "used_bytes": 267669504,
+        "ratio": 0.9971
+      },
+      "refused_at": "2026-12-22T10:44:58+00:00",
+      "error": "ClientError: An error occurred (InternalError) when calling the PutObject operation (reached max retries: 1): We encountered an internal error, please try again."
+    },
+    "bronze_bucket": {
+      "bucket": "bronze",
+      "objects_written": 0,
+      "last_accepted": {
+        "size_bytes": 268435456,
+        "used_bytes": 267669504,
+        "ratio": 0.9971
+      },
+      "at_refusal": {
+        "size_bytes": 268435456,
+        "used_bytes": 267669504,
+        "ratio": 0.9971
+      },
+      "refused_at": "2026-12-22T10:44:59+00:00",
+      "error": "ClientError: An error occurred (InternalError) when calling the PutObject operation (reached max retries: 1): We encountered an internal error, please try again."
+    }
+  },
+  "volumes_read_only_for_low_disk": 81,
+  "batch_on_full_disk": {
+    "status": "FAILED",
+    "error": "ClientError: An error occurred (InternalError) when calling the PutObject operation (reached max retries: 3): We encountered an internal error, please try again.",
+    "batch": "b6733dda9250a810",
+    "watermark_unchanged": "2026-12-22 10:44:44.074076+00:00",
+    "customers_held_at_source": [
+      31,
+      32,
+      33,
+      34,
+      35
+    ]
+  },
+  "old_bronze_batch_readable": true,
+  "recovery": {
+    "filler_objects_deleted": 254,
+    "disk_after_vacuum": {
+      "size_bytes": 268435456,
+      "used_bytes": 1056768,
+      "ratio": 0.0039
+    },
+    "bronze_writable_again_after_s": 45.4,
+    "batch": "e0f78f2c06da0528",
+    "rows": 10,
+    "window_start": "2026-12-22T10:39:44.074076Z",
+    "alert_cleared": true
+  },
+  "edl_chaos_memory_gib": 0.81
+}

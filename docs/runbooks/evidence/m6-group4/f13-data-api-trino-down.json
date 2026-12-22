@@ -1,0 +1,60 @@
+{
+  "scenario": "F13 Trino stopped while data-api-service serves /v1/claims/analytics",
+  "started_at": "2026-12-22T10:54:09+00:00",
+  "warm_answer": {
+    "status": 200,
+    "seconds": 3.2,
+    "rows": 295,
+    "freshness": {
+      "asOf": "2026-12-22",
+      "publishedAt": "2026-12-22T10:52:06.121Z",
+      "snapshotId": "5608612164387745768",
+      "stale": false,
+      "staleReason": null,
+      "sampleData": false
+    }
+  },
+  "trino_stopped_at": "2026-12-22T10:54:38+00:00",
+  "stale_answer": {
+    "status": 200,
+    "warning": "stale",
+    "seconds": 1.06,
+    "same_data_as_warm": true,
+    "freshness": {
+      "asOf": "2026-12-22",
+      "publishedAt": "2026-12-22T10:52:06.121Z",
+      "snapshotId": "5608612164387745768",
+      "stale": true,
+      "staleReason": "The query engine is not answering, so this is the last answer the service kept.",
+      "sampleData": false
+    }
+  },
+  "cold_answer": {
+    "status": 503,
+    "seconds": 0.05,
+    "content_type": "application/problem+json",
+    "body": {
+      "detail": "The query engine is not answering right now. Try again in a minute.",
+      "instance": "/v1/claims/analytics",
+      "status": 503,
+      "title": "Service unavailable",
+      "type": "https://nexus/problems/unavailable",
+      "code": "UPSTREAM_UNAVAILABLE"
+    }
+  },
+  "data_api_up_during_outage": true,
+  "data_api_down_alert": null,
+  "service_error_rate_alert": null,
+  "recovery": {
+    "fresh_answer_at": "2026-12-22T10:55:04+00:00",
+    "seconds_after_stop": 26,
+    "same_data_as_warm": true,
+    "cold_question_now": 200
+  },
+  "gold_check_via_trino": {
+    "rows": 295,
+    "claim_count": 1885,
+    "current_snapshot": "5608612164387745768"
+  },
+  "edl_chaos_memory_gib": 2.32
+}
