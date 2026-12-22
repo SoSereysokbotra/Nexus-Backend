@@ -42,6 +42,7 @@ services:
       - -volume.max=0                    # volume count = free disk / volume size (default 10 would cap at ~10 GiB)
       - -volume.minFreeSpace=5           # go read-only before the Docker disk is completely full (percent)
       - -master.telemetry=false          # no usage statistics sent to telemetry.seaweedfs.com
+      - -metricsPort=9324                # Prometheus metrics, disk usage for StorageHigh (not published)
       - -s3.config=/etc/seaweedfs/s3.json  # identities generated from the access matrix (ADR-024)
     configs:
       - source: seaweedfs_identities

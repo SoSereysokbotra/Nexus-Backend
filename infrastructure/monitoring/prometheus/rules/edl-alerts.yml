@@ -152,6 +152,26 @@ groups:
           summary: "Unmapped column at the source of {{ $labels.entity }}"
           description: "{{ $labels.source }}.{{ $labels.entity }} has a column the contract does not map. It is not landed until the contract maps it (rb-schema-change.md)."
 
+  # Object storage capacity (spec §12.1, §12.2, M6 F9). The recording rule is the backend-neutral
+  # ratio: another storage backend maps its own disk metric into it. SeaweedFS itself stops taking
+  # writes when less than 5% is free (-volume.minFreeSpace=5, checked on a timer, so a burst can pass
+  # it), and the pipelines then fail without committing.
+  - name: edl-storage
+    rules:
+      - record: edl:object_storage_used_ratio
+        expr: >-
+          sum by (instance) (SeaweedFS_volumeServer_resource{job="seaweedfs", type="used"})
+          / sum by (instance) (SeaweedFS_volumeServer_resource{job="seaweedfs", type="all"})
+
+      - alert: StorageHigh
+        expr: edl:object_storage_used_ratio > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Object storage is {{ $value | humanizePercentage }} full"
+          description: "The object store's disk ({{ $labels.instance }}) is over 80% used. SeaweedFS stops taking writes at about 95% and the pipelines then fail safely; free space now (rb-storage.md)."
+
   - name: edl-services
     rules:
       # One business service down while a sibling in the same `apps` profile is up. When the

@@ -409,6 +409,44 @@ tests:
         alertname: SchemaDriftUnmappedColumn
         exp_alerts: []
 
+  # ---------------------------------------------------------------- StorageHigh
+  - interval: 1m
+    input_series:
+      - series: 'SeaweedFS_volumeServer_resource{job="seaweedfs",instance="seaweedfs:9324",name="/data",type="all"}'
+        values: '1000x20'
+      - series: 'SeaweedFS_volumeServer_resource{job="seaweedfs",instance="seaweedfs:9324",name="/data",type="used"}'
+        values: '500x4 850x16'
+    promql_expr_test:
+      - expr: edl:object_storage_used_ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'edl:object_storage_used_ratio{instance="seaweedfs:9324"}'
+            value: 0.85
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: StorageHigh
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: StorageHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: seaweedfs:9324
+            exp_annotations:
+              summary: "Object storage is 85% full"
+              description: "The object store's disk (seaweedfs:9324) is over 80% used. SeaweedFS stops taking writes at about 95% and the pipelines then fail safely; free space now (rb-storage.md)."
+
+  - interval: 1m
+    input_series:
+      - series: 'SeaweedFS_volumeServer_resource{job="seaweedfs",instance="seaweedfs:9324",name="/data",type="all"}'
+        values: '1000x20'
+      - series: 'SeaweedFS_volumeServer_resource{job="seaweedfs",instance="seaweedfs:9324",name="/data",type="used"}'
+        values: '790x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: StorageHigh
+        exp_alerts: []
+
   # ---------------------------------------------------------------- SourceServiceDown
   - interval: 1m
     input_series:

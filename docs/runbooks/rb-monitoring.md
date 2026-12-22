@@ -172,8 +172,9 @@ Known gaps (not fixed in M6):
 - **No Airflow DAG or task panels.** Only `airflow_scheduler_heartbeat` is available and
   verified; DAG and task metrics need the orchestration profile on, which is not started for
   dashboard checks.
-- **No object-storage capacity or orphan-age panels.** These metrics do not exist yet (same gaps
-  as spec §12.2 `StorageHigh` and `OrphansAging`).
+- **No orphan-age panel.** The metric does not exist yet (same gap as spec §12.2 `OrphansAging`).
+- **No object-storage capacity panel.** The metric exists since M6 F9
+  (`edl:object_storage_used_ratio`, alert `StorageHigh`); no dashboard panel shows it yet.
 - **No readiness-DOWN panel.** Prometheus scrapes only `up` (target reachable), not Actuator
   readiness.
 
@@ -209,6 +210,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --entrypoint amtool \
 | `ConsumerLagHigh` | warning | A stream's own Kafka lag (`edl_stream_lag_events`) is over 10000 events for 5 min, while its last progress report is under 5 min old | Check the stream job log for micro-batches (`docker compose logs stream-payments-cdc`); check Kafka and Connect are healthy (`rb-streaming-restart.md`). |
 | `StreamingStalled` | critical | A stream has reported no progress for over 5 min for 5 min, while Kafka is up (`kafka_brokers > 0`) | Check Kafka is up, then check the stream job is running and its log has `stream_micro_batch` lines; restart it if stopped or stuck (`rb-streaming-restart.md`). |
 | `ReplicationSlotWALHigh` | critical | A Postgres replication slot retains more than 1 GB of WAL for 5 min | Check Kafka Connect and the Debezium connector (`curl http://127.0.0.1:8086/connectors/payments-cdc/status`); a stopped slot keeps all WAL. Never drop the slot; follow `rb-replication-slot.md`. |
+| `StorageHigh` | warning | The object store's disk is over 80% used for 5 min (`edl:object_storage_used_ratio > 0.8`, from SeaweedFS `SeaweedFS_volumeServer_resource`) | Free space before it reaches about 95%, where SeaweedFS stops taking writes and batches fail. Follow `rb-storage.md`. |
 | `SchemaDriftBreaking` | critical | The extractor found a contract column missing, or a column type changed incompatibly, at a table source (`edl_schema_drift_columns{change=~"removed|changed"} > 0`) | A required column or incompatible type stops that entity's extraction before Bronze; the watermark holds. Follow `rb-schema-change.md`. |
 | `SchemaDriftCompatibleType` | warning | A column type was widened or resized at a table source (`change="compatible"`) | Extraction continues; bump the contract (`rb-schema-change.md`). |
 | `SchemaDriftUnmappedColumn` | info | A table source has a column the contract does not map (`change="added"`) | Extraction continues without it; map it in the contract if the lake needs it (`rb-schema-change.md`). |
@@ -265,9 +267,6 @@ MSYS_NO_PATHCONV=1 docker run --rm --entrypoint amtool \
 These alerts from spec §12.2 do not have a real metric yet and have no rule. Each lists the
 smallest fix:
 
-- **`StorageHigh`** (usage > 80%): there is no object-storage capacity metric; SeaweedFS
-  `/metrics` is not scraped. Smallest fix: add a scrape job for SeaweedFS metrics, or push a
-  bucket-size gauge from maintenance.
 - **`OrphansAging`** (orphans older than 24 h > 0): there is no orphan-age metric. Smallest
   fix: push `edl_orphans_older_than_24h{entity}` in the Silver loader and the stream jobs.
 - **`DataApiLatencyHigh`** (p95 > 2 s): Micrometer exports `http_server_requests_seconds`
