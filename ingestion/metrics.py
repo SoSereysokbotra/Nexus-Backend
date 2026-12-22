@@ -40,6 +40,7 @@ PIPELINE_JOB = "edl_pipeline"
 DQ_JOB = "edl_dq"
 STREAM_LATENCY_JOB = "edl_stream"
 STREAM_PROGRESS_JOB = "edl_stream_progress"
+SCHEMA_DRIFT_JOB = "edl_schema_drift"
 
 
 @dataclass(frozen=True)
@@ -173,6 +174,19 @@ def record_extraction(
             grouping={"source": source},
         )
     record_pipeline(pipeline, duration_s, stage="extract", success=success)
+
+
+def record_schema_drift(*, source: str, entity: str, counts: Mapping[str, int]) -> None:
+    """Columns that differ from the contract, by kind, at the last extraction (job ``edl_schema_drift``).
+
+    Pushed on every checked batch, zeros included, so the drift alerts clear once the source and
+    the contract agree again (spec §11, §12.2).
+    """
+    push(
+        SCHEMA_DRIFT_JOB,
+        [Sample("edl_schema_drift_columns", count, {"change": kind}) for kind, count in sorted(counts.items())],
+        grouping={"source": source, "entity": entity},
+    )
 
 
 def record_dq(

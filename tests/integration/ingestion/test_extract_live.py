@@ -30,7 +30,7 @@ import pyarrow.parquet as pq
 import pytest
 from bson import Decimal128, ObjectId
 
-from ingestion import bronze, contracts, extract, sources
+from ingestion import bronze, contracts, drift, extract, sources
 from ingestion.metadata.schema import Connection
 from ingestion.metadata.store import MetadataStore
 from ingestion.objectstore import S3ObjectStore
@@ -39,16 +39,7 @@ from ingestion.sources import Window
 pytestmark = pytest.mark.integration
 
 ALL = ("crm.customers", "policy.policies", "payment.payments", "claims.claims")
-PG_TYPES = {
-    "bigint": {"bigint"},
-    "integer": {"integer"},
-    "string": {"character varying", "character", "text"},
-    "boolean": {"boolean"},
-    "decimal": {"numeric"},
-    "date": {"date"},
-    "timestamp": {"timestamp with time zone"},
-    "json": {"json", "jsonb"},
-}
+PG_TYPES = drift.PG_TYPES  # one map for the live test and the extractor's drift check
 BSON_TYPES = {
     "bigint": (int,),
     "integer": (int,),

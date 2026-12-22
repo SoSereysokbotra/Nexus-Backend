@@ -38,7 +38,7 @@ import psycopg
 from botocore.exceptions import ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 from pymongo.errors import ConnectionFailure
 
-from ingestion import contracts, logs, metrics, sources
+from ingestion import contracts, drift, logs, metrics, sources
 from ingestion.bronze import BatchWriter, staging_prefix
 from ingestion.contracts import Contract
 from ingestion.metadata.store import HISTORY_START, BatchSpec, MetadataStore
@@ -202,6 +202,7 @@ class Extractor:
         started = self.metadata.start(spec, contract_version=contract.version, pipeline_run_id=pipeline_run_id)
         with logs.bind(batch_id=spec.batch_id):
             try:
+                check_schema(contract, source)
                 writer = BatchWriter(self.objects, contract, spec.batch_id, started.ingested_at)
                 complete = self._prepare(source, spec, writer)
                 if not complete:
@@ -269,6 +270,32 @@ class Extractor:
         if resumed:
             log.info("%s: resuming batch %s after its stored cursor", spec.source_entity, spec.batch_id)
         return False
+
+
+def check_schema(contract: Contract, source: Source) -> drift.Report | None:
+    """Compare a table source's live columns with the contract before reading (§11, M6 F8).
+
+    Pushes the drift counts (zeros when clean, so the alerts clear), logs any drift, and raises
+    :class:`drift.SchemaDriftError` on a breaking change, before anything is written: the batch
+    is FAILED and the watermark stays. Optional columns the source dropped are read as NULL.
+    """
+    if not isinstance(source, sources.PostgresSource):
+        return None
+    report = drift.compare(contract, source.source_columns())
+    metrics.record_schema_drift(source=contract.source_system, entity=contract.source_entity, counts=report.counts())
+    if report.changes:
+        logs.event(
+            log,
+            "schema_drift",
+            log_level=logging.ERROR if report.breaking else logging.WARNING,
+            contract=contract.name,
+            counts=report.counts(),
+            changes=[asdict(change) for change in report.changes],
+        )
+    if report.breaking:
+        raise drift.SchemaDriftError(report.summary())
+    source.null_columns = report.null_columns
+    return report
 
 
 _CHECKPOINT_FILE = "_checkpoint.json"

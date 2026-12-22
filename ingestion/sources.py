@@ -29,6 +29,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from pymongo import ASCENDING, MongoClient
 
+from ingestion import drift
 from ingestion.contracts import RAW_DOCUMENT_COLUMN, Contract
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -107,6 +108,8 @@ class PostgresSource:
     def __init__(self, contract: Contract, settings: PostgresSettings) -> None:
         self.contract = contract
         self.settings = settings
+        # Optional contract columns the source has dropped (ingestion.drift): read as NULL.
+        self.null_columns: frozenset[str] = frozenset()
 
     def connect(self, *, autocommit: bool = False) -> psycopg.Connection:
         s = self.settings
@@ -125,10 +128,27 @@ class PostgresSource:
         with self.connect(autocommit=True) as conn:
             return _utc(conn.execute("SELECT clock_timestamp()").fetchone()[0])
 
+    def source_columns(self) -> list[drift.SourceColumn]:
+        """The live columns of the source table, for the drift check before each batch (§11)."""
+        with self.connect(autocommit=True) as conn:
+            rows = conn.execute(
+                "SELECT column_name, data_type, is_nullable = 'YES', numeric_precision, numeric_scale "
+                "FROM information_schema.columns WHERE table_schema = 'public' AND table_name = %s "
+                "ORDER BY ordinal_position",
+                (self.contract.source_entity,),
+            ).fetchall()
+        return [drift.SourceColumn(*row) for row in rows]
+
     def query(self) -> sql.Composed:
         c = self.contract
+
+        def column(name: str) -> sql.Composable:
+            if name in self.null_columns:
+                return sql.SQL("NULL AS {}").format(sql.Identifier(name))
+            return sql.Identifier(name)
+
         return sql.SQL("SELECT {columns} FROM {table} WHERE {wm} >= %s AND {wm} < %s ORDER BY {wm}, {pk}").format(
-            columns=sql.SQL(", ").join(sql.Identifier(name) for name in c.column_names),
+            columns=sql.SQL(", ").join(column(name) for name in c.column_names),
             table=sql.Identifier(c.source_entity),
             wm=sql.Identifier(c.watermark),
             pk=sql.SQL(", ").join(sql.Identifier(name) for name in c.primary_key),

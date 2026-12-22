@@ -161,6 +161,27 @@ def test_an_idle_stream_reports_progress_and_zero_lag_only(monkeypatch):
     ]
 
 
+def test_schema_drift_counts_are_pushed_per_entity_zeros_included(monkeypatch):
+    pushes: list[tuple[str, list[metrics.Sample], dict[str, str] | None]] = []
+
+    def fake_push(job, samples, *, grouping=None, base_url=None):
+        pushes.append((job, list(samples), dict(grouping or {})))
+        return True
+
+    monkeypatch.setattr(metrics, "push", fake_push)
+    metrics.record_schema_drift(
+        source="policy", entity="policies", counts={"added": 1, "compatible": 0, "removed": 0, "changed": 0}
+    )
+    ((job, samples, grouping),) = pushes
+    assert (job, grouping) == (metrics.SCHEMA_DRIFT_JOB, {"source": "policy", "entity": "policies"})
+    assert [(s.name, s.labels, s.value) for s in samples] == [
+        ("edl_schema_drift_columns", {"change": "added"}, 1),
+        ("edl_schema_drift_columns", {"change": "changed"}, 0),
+        ("edl_schema_drift_columns", {"change": "compatible"}, 0),
+        ("edl_schema_drift_columns", {"change": "removed"}, 0),
+    ]
+
+
 def test_a_successful_push_clears_the_failure_skip(monkeypatch):
     monkeypatch.setenv(metrics.PUSHGATEWAY_URL_ENV, "http://pushgateway:9091")
     now = [1000.0]
