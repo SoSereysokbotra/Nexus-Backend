@@ -1,0 +1,191 @@
+# Hadoop: HDFS and YARN on the laptop (M7, ADR-027), in the `hadoop` profile.
+# Included by the root docker-compose.yml.
+#
+# One NameNode, one DataNode (replication 1), one ResourceManager, one NodeManager, and a second
+# Hive Metastore on its own database for the HDFS lake (one metastore cannot hold two `silver`
+# namespaces in two places). Silver and Gold move here with LAKE_ROOT_*; Spark runs here with
+# SPARK_MASTER=yarn; Bronze stays in the object store. scripts/run_hdfs.py does all of it:
+#     uv run scripts/run_hdfs.py
+#
+# Build the `spark` service first: the NodeManager image copies Java 21 and Python from it.
+# Do not run it with `apps`, `streaming`, `monitoring` or `bi` (5.8 GiB Docker VM, §15.2).
+#
+# No Kerberos and HDFS permissions off: with simple authentication any client can claim any
+# user, so permissions would only guard against mistakes. Web UIs only on 127.0.0.1.
+
+x-hadoop-env: &hadoop-env
+  CORE-SITE.XML_fs.defaultFS: hdfs://namenode:8020
+  HDFS-SITE.XML_dfs.replication: "1"
+  HDFS-SITE.XML_dfs.permissions.enabled: "false"
+  HDFS-SITE.XML_dfs.namenode.rpc-bind-host: 0.0.0.0
+  HDFS-SITE.XML_dfs.namenode.name.dir: /data/hdfs/name/dfs
+  HDFS-SITE.XML_dfs.datanode.data.dir: /data/hdfs/data/dfs
+  # Docker answers a reverse lookup with `<container>.<project>_default`; do not insist on it.
+  HDFS-SITE.XML_dfs.namenode.datanode.registration.ip-hostname-check: "false"
+  YARN-SITE.XML_yarn.resourcemanager.hostname: resourcemanager
+  # Listen on every interface, as the NameNode does: the health checks connect to 127.0.0.1.
+  YARN-SITE.XML_yarn.resourcemanager.bind-host: 0.0.0.0
+  YARN-SITE.XML_yarn.nodemanager.bind-host: 0.0.0.0
+  # What YARN may hand out on this one node: an application master and one executor (spark
+  # job defaults: 256m + 384m overhead, and 640m + 384m overhead).
+  YARN-SITE.XML_yarn.nodemanager.resource.memory-mb: "1792"
+  YARN-SITE.XML_yarn.nodemanager.resource.cpu-vcores: "2"
+  YARN-SITE.XML_yarn.scheduler.minimum-allocation-mb: "128"
+  YARN-SITE.XML_yarn.scheduler.maximum-allocation-mb: "1792"
+  # The container's own memory limit is the real limit; YARN's process-tree checks would only
+  # kill executors for virtual memory the JVM reserves but never uses.
+  YARN-SITE.XML_yarn.nodemanager.vmem-check-enabled: "false"
+  YARN-SITE.XML_yarn.nodemanager.pmem-check-enabled: "false"
+  YARN-SITE.XML_yarn.nodemanager.local-dirs: /data/yarn/local
+  YARN-SITE.XML_yarn.nodemanager.log-dirs: /data/yarn/logs
+  HADOOP_HEAPSIZE_MAX: 256m
+
+x-hadoop-image: &hadoop-image
+  build:
+    context: ../docker/hadoop
+    target: hadoop
+  image: edl/hadoop:dev
+
+services:
+  namenode:
+    <<: *hadoop-image
+    profiles: ["hadoop"]
+    hostname: namenode
+    command: ["hdfs", "namenode"]
+    environment:
+      <<: *hadoop-env
+      # Formats the NameNode on the first start only (the directory is created by the format).
+      ENSURE_NAMENODE_DIR: /data/hdfs/name/dfs
+    volumes:
+      - hdfs-name:/data/hdfs/name
+    ports:
+      - "127.0.0.1:${HDFS_NAMENODE_UI_HOST_PORT:-9870}:9870"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8020' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  datanode:
+    <<: *hadoop-image
+    profiles: ["hadoop"]
+    command: ["hdfs", "datanode"]
+    environment:
+      <<: *hadoop-env
+    volumes:
+      - hdfs-data:/data/hdfs/data
+    depends_on:
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9866' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  resourcemanager:
+    <<: *hadoop-image
+    profiles: ["hadoop"]
+    hostname: resourcemanager
+    command: ["yarn", "resourcemanager"]
+    environment:
+      <<: *hadoop-env
+      HADOOP_HEAPSIZE_MAX: 320m
+    ports:
+      # 8088 is Superset's; YARN's UI goes to 8188 on the host.
+      - "127.0.0.1:${YARN_RESOURCEMANAGER_UI_HOST_PORT:-8188}:8088"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8032' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    mem_limit: 640m
+    restart: unless-stopped
+
+  nodemanager:
+    build:
+      context: ../docker/hadoop
+      target: nodemanager
+    image: edl/hadoop-nodemanager:dev
+    profiles: ["hadoop"]
+    # YARN names the node by its hostname; Spark's application master connects to it by that name.
+    hostname: nodemanager
+    command: ["yarn", "nodemanager"]
+    environment:
+      <<: *hadoop-env
+    # The jobs' Python code for Spark's executors (spark.executorEnv.PYTHONPATH), read-only.
+    volumes:
+      - ../..:/opt/edl:ro
+    depends_on:
+      resourcemanager:
+        condition: service_healthy
+      datanode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8042' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # The NodeManager (about 200 MiB) plus the 1,792 MB it may give to YARN containers.
+    mem_limit: 2304m
+    restart: unless-stopped
+
+  metastore-hdfs-db:
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    profiles: ["hadoop"]
+    environment:
+      POSTGRES_DB: metastore_db
+      POSTGRES_USER: hive
+      POSTGRES_PASSWORD: ${METASTORE_DB_PASSWORD:?set it in .env (copy .env.example)}
+    volumes:
+      - metastore-hdfs-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive -d metastore_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 256m
+    restart: unless-stopped
+
+  hive-metastore-hdfs:
+    build:
+      context: ../docker/hive-metastore
+      target: metastore
+      args:
+        HIVE_MIRROR: ${HIVE_MIRROR:-https://archive.apache.org/dist}
+    image: edl/hive-metastore:dev
+    profiles: ["hadoop"]
+    environment:
+      METASTORE_INIT_SCHEMA: "true"
+      # Generated by scripts/init_metastore_config.py: database metastore-hdfs-db and an HDFS
+      # warehouse, otherwise the same as the object-store lake's metastore.
+      METASTORE_CONF_DIR: /opt/edl-metastore-conf
+      HIVE_OPTS: -Xmx384m
+    volumes:
+      - ../hive/generated/hdfs:/opt/edl-metastore-conf:ro
+    depends_on:
+      metastore-hdfs-db:
+        condition: service_healthy
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9083' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    mem_limit: 768m
+    restart: unless-stopped
+
+volumes:
+  hdfs-name:
+  hdfs-data:
+  metastore-hdfs-db-data:

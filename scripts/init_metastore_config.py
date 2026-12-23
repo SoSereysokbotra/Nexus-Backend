@@ -31,6 +31,10 @@ from xml.sax.saxutils import escape
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = REPO_ROOT / "infrastructure" / "hive" / "generated" / "hive-site.xml"
+# The HDFS lake's own metastore (M7, ADR-027): same keys, its own database and an HDFS warehouse.
+HDFS_OUTPUT = REPO_ROOT / "infrastructure" / "hive" / "generated" / "hdfs" / "hive-site.xml"
+HDFS_DB_HOST = "metastore-hdfs-db"
+HDFS_WAREHOUSE = "hdfs://namenode:8020/platform/warehouse/"
 
 HOUSEKEEPING_TASKS = (
     "org.apache.hadoop.hive.metastore.events.EventCleanerTask",
@@ -153,22 +157,26 @@ def main() -> int:
     if not s3_access_key or not s3_secret_key:
         sys.exit("error: S3_ACCESS_KEY_MAINTENANCE / S3_SECRET_KEY_MAINTENANCE are not set in .env")
 
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(
-        TEMPLATE.format(
-            jdbc_url=escape(f"jdbc:postgresql://{host}:{port}/{database}"),
-            user=escape(user),
-            password=escape(password),
-            warehouse=escape(warehouse),
-            housekeeping=",".join(HOUSEKEEPING_TASKS),
-            s3_endpoint=escape(s3_endpoint),
-            s3_region=escape(env.get("S3_REGION", "us-east-1")),
-            s3_access_key=escape(s3_access_key),
-            s3_secret_key=escape(s3_secret_key),
-        ),
-        encoding="utf-8",
-    )
-    print(f"wrote {OUTPUT.relative_to(REPO_ROOT)} (database {database} on {host}:{port})")
+    for output, db_host, db_warehouse in (
+        (OUTPUT, host, warehouse),
+        (HDFS_OUTPUT, HDFS_DB_HOST, HDFS_WAREHOUSE),
+    ):
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            TEMPLATE.format(
+                jdbc_url=escape(f"jdbc:postgresql://{db_host}:{port}/{database}"),
+                user=escape(user),
+                password=escape(password),
+                warehouse=escape(db_warehouse),
+                housekeeping=",".join(HOUSEKEEPING_TASKS),
+                s3_endpoint=escape(s3_endpoint),
+                s3_region=escape(env.get("S3_REGION", "us-east-1")),
+                s3_access_key=escape(s3_access_key),
+                s3_secret_key=escape(s3_secret_key),
+            ),
+            encoding="utf-8",
+        )
+        print(f"wrote {output.relative_to(REPO_ROOT)} (database {database} on {db_host}:{port})")
     print("now recreate the service: docker compose --profile catalog up -d --force-recreate hive-metastore")
     return 0
 

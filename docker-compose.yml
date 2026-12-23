@@ -19,3 +19,4 @@ include:
   - infrastructure/compose/monitoring.yml
   - infrastructure/compose/bi.yml
   - infrastructure/compose/hive.yml
+  - infrastructure/compose/hadoop.yml

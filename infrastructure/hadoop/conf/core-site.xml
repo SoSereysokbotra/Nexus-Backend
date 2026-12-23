@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Client configuration for Spark jobs on YARN (M7, ADR-027). edl-spark-submit points
+  HADOOP_CONF_DIR here only when SPARK_MASTER=yarn. The staging directory of a YARN job lives in
+  the default file system, so it must be HDFS; every table path is a full URI anyway.
+-->
+<configuration>
+  <property><name>fs.defaultFS</name><value>hdfs://namenode:8020</value></property>
+</configuration>

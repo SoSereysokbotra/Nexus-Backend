@@ -3,6 +3,11 @@
 Bucket names come from the environment, never from code, so switching the backend or renaming
 a bucket changes `.env` only. Everything a Spark job touches is an ``s3a://`` URI: one storage
 configuration for Spark, Iceberg and plain Parquet (§15.4.2).
+
+A layer can also live somewhere else: ``LAKE_ROOT_<LAYER>`` (for example ``LAKE_ROOT_SILVER=
+hdfs://namenode:8020/silver``) replaces ``s3a://<bucket>`` for that layer. That is how Silver
+and Gold run on HDFS in M7 with a configuration change only (ADR-027). Unset or empty, a layer
+is its bucket.
 """
 
 from __future__ import annotations
@@ -26,10 +31,16 @@ def bucket(env_name: str) -> str:
     return require(env_name)
 
 
+def root(env_name: str) -> str:
+    """Where a layer lives: ``LAKE_ROOT_<LAYER>`` if set, else ``s3a://<bucket>``. No trailing slash."""
+    override = os.environ.get(env_name.replace("BUCKET_", "LAKE_ROOT_", 1), "").strip().rstrip("/")
+    return override or f"s3a://{bucket(env_name)}"
+
+
 def layer(env_name: str, *parts: str) -> str:
-    """An ``s3a://`` path inside a layer bucket, without a trailing slash."""
+    """A path inside a layer (its bucket, or its ``LAKE_ROOT_*``), without a trailing slash."""
     tail = "/".join(part.strip("/") for part in parts if part)
-    return f"s3a://{bucket(env_name)}/{tail}" if tail else f"s3a://{bucket(env_name)}"
+    return f"{root(env_name)}/{tail}" if tail else root(env_name)
 
 
 BUCKET_BY_NAMESPACE = {"bronze": "BUCKET_BRONZE", "silver": "BUCKET_SILVER", "gold": "BUCKET_GOLD"}

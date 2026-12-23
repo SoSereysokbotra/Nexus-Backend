@@ -83,6 +83,11 @@ services:
       BUCKET_GOLD: ${BUCKET_GOLD:?set it in .env}
       BUCKET_PLATFORM: ${BUCKET_PLATFORM:?set it in .env}
       HIVE_METASTORE_URI: ${HIVE_METASTORE_URI:-thrift://hive-metastore:9083}
+      # M7 (ADR-027): a layer somewhere other than its bucket, e.g. hdfs://namenode:8020/silver.
+      # Empty: the layer is its bucket. Bronze stays in the object store (§15.4.1).
+      LAKE_ROOT_SILVER: ${LAKE_ROOT_SILVER:-}
+      LAKE_ROOT_GOLD: ${LAKE_ROOT_GOLD:-}
+      LAKE_ROOT_PLATFORM: ${LAKE_ROOT_PLATFORM:-}
       SPARK_MASTER: ${SPARK_MASTER:-spark://spark-master:7077}
       SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-1g}
       SPARK_EXECUTOR_MEMORY: ${SPARK_EXECUTOR_MEMORY:-1536m}

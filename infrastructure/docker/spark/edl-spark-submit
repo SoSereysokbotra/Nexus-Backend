@@ -52,6 +52,26 @@ if [[ "$MASTER" == spark://* ]]; then
     --conf spark.driver.host="$(hostname -i | awk '{print $1}')"
     --conf spark.driver.bindAddress=0.0.0.0
   )
+elif [[ "$MASTER" == yarn ]]; then
+  # Client mode on YARN (M7, ADR-027): the driver stays here, the executors run in the
+  # NodeManager's containers. The NodeManager image carries this image's Java 21 and Python
+  # venv, at /opt/java21 and /opt/edl-venv, and mounts the repository at /opt/edl, as the
+  # standalone worker does.
+  export HADOOP_CONF_DIR="${HADOOP_CONF_DIR:-/opt/edl/infrastructure/hadoop/conf}"
+  cluster=(
+    --deploy-mode client
+    --num-executors "${SPARK_EXECUTOR_INSTANCES:-1}"
+    --executor-cores "${SPARK_EXECUTOR_CORES:-2}"
+    --executor-memory "${SPARK_EXECUTOR_MEMORY:-640m}"
+    --conf spark.executor.memoryOverhead=384m
+    --conf spark.yarn.am.memory=256m
+    --conf spark.driver.host="$(hostname -i | awk '{print $1}')"
+    --conf spark.driver.bindAddress=0.0.0.0
+    --conf spark.executorEnv.JAVA_HOME=/opt/java21
+    --conf spark.yarn.appMasterEnv.JAVA_HOME=/opt/java21
+    --conf spark.executorEnv.PYSPARK_PYTHON=/opt/edl-venv/bin/python
+    --conf spark.executorEnv.PYTHONPATH=/opt/edl
+  )
 fi
 
 common=(
@@ -81,7 +101,8 @@ common=(
   --conf spark.sql.catalog.lake=org.apache.iceberg.spark.SparkCatalog
   --conf spark.sql.catalog.lake.type=hive
   --conf spark.sql.catalog.lake.uri="$HIVE_METASTORE_URI"
-  --conf spark.sql.catalog.lake.warehouse="s3a://${BUCKET_PLATFORM}/warehouse/"
+  # LAKE_ROOT_PLATFORM moves the warehouse, e.g. to HDFS (M7, ADR-027); empty: the platform bucket.
+  --conf spark.sql.catalog.lake.warehouse="${LAKE_ROOT_PLATFORM:-s3a://${BUCKET_PLATFORM}}/warehouse/"
   --conf spark.sql.catalog.lake.io-impl=org.apache.iceberg.hadoop.HadoopFileIO
   # Every commit registers Iceberg's Hive storage handler in the metastore, so HiveServer2 can
   # read the table (M7, ADR-027). It changes only the metastore entry: Spark and Trino read as before.
