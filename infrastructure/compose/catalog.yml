@@ -38,6 +38,7 @@ services:
   hive-metastore:
     build:
       context: ../docker/hive-metastore
+      target: metastore
       args:
         HIVE_MIRROR: ${HIVE_MIRROR:-https://archive.apache.org/dist}
     image: edl/hive-metastore:dev

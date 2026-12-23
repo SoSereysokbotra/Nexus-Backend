@@ -18,3 +18,4 @@ include:
   - infrastructure/compose/orchestration.yml
   - infrastructure/compose/monitoring.yml
   - infrastructure/compose/bi.yml
+  - infrastructure/compose/hive.yml

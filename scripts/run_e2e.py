@@ -8,7 +8,8 @@ Bronze, build Silver and Gold. Then it runs pytest on what the spec asks of the 
 * ``tests/integration/processing/test_defect_manifest.py``: the DQ results against the
   generator's defect manifest;
 * ``tests/e2e``: the Data API on a fresh cache (``/360`` p95 cold and warm, no personal data
-  for the ``analyst`` role, every ``/360`` read in the audit log; §7.6), then Silver and Gold
+  for the ``analyst`` role, every ``/360`` read in the audit log; §7.6), every Gold table read
+  through Hive equal to Trino (ADR-027), then Silver and Gold
   rebuilt over the same data, with row counts and content checksums unchanged (§10.1), then
   Superset after a fresh start (the example dashboard, its totals against Gold, what the
   ``analyst`` login may not do, the ``superset`` Trino user);
@@ -43,7 +44,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_PREFIX = "edl-e2e"
-PROFILES = ("lake", "apps", "sources", "catalog", "spark", "query", "bi")
+PROFILES = ("lake", "apps", "sources", "catalog", "spark", "query", "bi", "hive")
 SPARK_PROFILES = ("spark", "catalog", "lake")
 APP_SERVICES = ("customer-service", "policy-service", "payment-service", "claims-service")
 QUERY_SERVICES = ("metastore-db", "hive-metastore", "trino")
@@ -194,6 +195,10 @@ def build_lake(run: Run, as_of: str) -> None:
     run.say("start Superset from an empty metadata database")
     run.compose("up", "-d", "--build", "--wait", "superset")
     run.memory("after Superset")
+
+    run.say("start HiveServer2 over the same catalog")
+    run.compose("up", "-d", "--build", "--wait", "hiveserver2")
+    run.memory("after HiveServer2")
 
 
 def run_tests(run: Run) -> int:

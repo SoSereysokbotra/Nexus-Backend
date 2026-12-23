@@ -83,6 +83,9 @@ common=(
   --conf spark.sql.catalog.lake.uri="$HIVE_METASTORE_URI"
   --conf spark.sql.catalog.lake.warehouse="s3a://${BUCKET_PLATFORM}/warehouse/"
   --conf spark.sql.catalog.lake.io-impl=org.apache.iceberg.hadoop.HadoopFileIO
+  # Every commit registers Iceberg's Hive storage handler in the metastore, so HiveServer2 can
+  # read the table (M7, ADR-027). It changes only the metastore entry: Spark and Trino read as before.
+  --conf spark.hadoop.iceberg.engine.hive.enabled=true
   --conf spark.sql.defaultCatalog=lake
   # Fail a stuck metastore call instead of hanging a job forever (seconds).
   --conf spark.hadoop.hive.metastore.client.socket.timeout=60

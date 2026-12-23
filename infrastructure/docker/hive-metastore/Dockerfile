@@ -14,7 +14,7 @@
 #
 # Pinned by tag AND digest; record changes in infrastructure/VERSIONS.md.
 
-FROM eclipse-temurin:8-jre-jammy@sha256:06a8d63a1eadcea9d40af631e1a1ae98a89610d1c077f768f80a39fd37a9db12
+FROM eclipse-temurin:8-jre-jammy@sha256:06a8d63a1eadcea9d40af631e1a1ae98a89610d1c077f768f80a39fd37a9db12 AS metastore
 
 USER root
 
@@ -93,3 +93,49 @@ WORKDIR ${HIVE_HOME}
 EXPOSE 9083
 
 ENTRYPOINT ["/usr/local/bin/edl-metastore-entrypoint"]
+
+# --------------------------------------------------------------------------------------------
+# HiveServer2 (M7, ADR-027): the same Hive 3.1.3, as a second SQL engine over the same catalog.
+#
+# * Iceberg's Hive runtime 1.6.1: the last one built for Java 8 (1.7.x needs Java 11, Hive 3.1.3
+#   runs on Java 8 only). It reads the tables Spark writes with Iceberg 1.12 (format v2).
+# * Hive's own zstd-jni 1.3.2 is removed: the runtime carries zstd-jni 1.5.0, and the two mixed
+#   on one classpath break every read of our zstd-compressed Parquet.
+# * Five Hadoop 3.1.0 jars for Hive's local MapReduce runner, which aggregates need
+#   (`mapreduce.framework.name=local`; no YARN for Hive).
+#
+# Build with `--target hiveserver2`; the metastore service builds `--target metastore`.
+FROM metastore AS hiveserver2
+
+USER root
+
+ARG ICEBERG_HIVE_RUNTIME_VERSION=1.6.1
+ARG HADOOP_VERSION=3.1.0
+
+RUN set -eux; \
+    maven=https://repo1.maven.org/maven2; \
+    fetch() { curl -fsSL -o "$2" "$1"; echo "$3  $2" | sha1sum -c -; }; \
+    fetch "$maven/org/apache/iceberg/iceberg-hive-runtime/${ICEBERG_HIVE_RUNTIME_VERSION}/iceberg-hive-runtime-${ICEBERG_HIVE_RUNTIME_VERSION}.jar" \
+        "${HIVE_HOME}/lib/iceberg-hive-runtime-${ICEBERG_HIVE_RUNTIME_VERSION}.jar" \
+        "432edc10ef0de6982557f7864c54f3b08a37238d"; \
+    for pair in hadoop-mapreduce-client-common:95722e2f0c9d20353205a986e5f479e1ca097668 \
+                hadoop-mapreduce-client-jobclient:45cae396af15fa496e17c3f03fb21b755c8c4dd6 \
+                hadoop-yarn-api:f0314f8608f3f9ab1e0b2b576d57b1862a1159bd \
+                hadoop-yarn-common:90da21deee17ad46cb2e6103183eff40aff490b5 \
+                hadoop-yarn-client:2e5827546fe836688518ffb22fd85456b7408e2f; do \
+        module="${pair%%:*}"; jar="${module}-${HADOOP_VERSION}.jar"; \
+        fetch "$maven/org/apache/hadoop/${module}/${HADOOP_VERSION}/${jar}" "${HIVE_HOME}/lib/${jar}" "${pair#*:}"; \
+    done; \
+    rm "${HIVE_HOME}/lib/zstd-jni-1.3.2-2.jar"; \
+    mkdir -p /tmp/hive; \
+    chown -R hive:hive /tmp/hive "${HIVE_HOME}/conf" "${HIVE_HOME}/lib"
+
+COPY hiveserver2-entrypoint.sh /usr/local/bin/edl-hiveserver2-entrypoint
+COPY beeline.sh /usr/local/bin/edl-beeline
+RUN chmod 755 /usr/local/bin/edl-hiveserver2-entrypoint /usr/local/bin/edl-beeline
+
+EXPOSE 10000
+
+# Starts as root only to pin the metastore's address in /etc/hosts (see the entrypoint), then
+# runs HiveServer2 as `hive`.
+ENTRYPOINT ["/usr/local/bin/edl-hiveserver2-entrypoint"]

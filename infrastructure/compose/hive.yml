@@ -1,0 +1,37 @@
+# Hive: HiveServer2 3.1.3 over the shared Iceberg catalog (M7, ADR-027), in the `hive` profile.
+# Included by the root docker-compose.yml. Start it with the lake and the catalog:
+#     docker compose --profile lake --profile catalog --profile hive up -d --build --wait
+#     docker compose --profile catalog --profile hive exec hiveserver2 edl-beeline -e "SELECT * FROM gold.claims_analytics LIMIT 5"
+#
+# A comparison engine next to Trino, not a service for users: it reads the same tables through
+# the same metastore, with Trino's read-only storage key. No host port; use edl-beeline inside the
+# container. Queries that need a job (aggregates, joins) run as local MapReduce in this JVM.
+
+services:
+  hiveserver2:
+    build:
+      context: ../docker/hive-metastore
+      target: hiveserver2
+      args:
+        HIVE_MIRROR: ${HIVE_MIRROR:-https://archive.apache.org/dist}
+    image: edl/hiveserver2:dev
+    profiles: ["hive"]
+    environment:
+      HIVE_METASTORE_URI: thrift://hive-metastore:9083
+      S3_ENDPOINT: ${S3_ENDPOINT:?set it in .env}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_TRINO: ${S3_ACCESS_KEY_TRINO:?set it in .env}
+      S3_SECRET_KEY_TRINO: ${S3_SECRET_KEY_TRINO:?set it in .env}
+      HIVE_OPTS: -Xmx512m
+    depends_on:
+      hive-metastore:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/10000' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    # Measured in the M7 spike: about 700 MiB after queries.
+    mem_limit: 1024m
+    restart: unless-stopped
