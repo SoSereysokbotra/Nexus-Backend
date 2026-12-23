@@ -11,6 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
+# Before the engine, which imports PySpark itself: without this line pytest stops at collection.
+pytest.importorskip("pyspark", reason="PySpark is in the optional spark group: uv sync --group spark")
+
 from processing.common.dq import engine
 from processing.common.dq.rules import Rule
 
