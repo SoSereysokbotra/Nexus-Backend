@@ -37,3 +37,4 @@ Each accepted decision gets its own file in this folder. Proposed decisions are 
 | [024](ADR-024-bucket-per-layer.md) | One bucket per layer, with bucket-scoped permissions | **Accepted** (2026-12-11) |
 | [025](ADR-025-cdc-comparison.md) | Table CDC for payments and transactional outbox for policy events (M4 comparison) | **Accepted** (2026-12-16) |
 | [026](ADR-026-nifi-comparison.md) | Keep Python for batch ingestion; NiFi stays a proof of concept | **Accepted** (2026-12-17) |
+| [027](ADR-027-hadoop-and-hive-on-the-laptop.md) | Hadoop 3.4.2 HDFS and YARN, HiveServer2 3.1.3 with the Iceberg 1.6.1 Hive runtime, on the laptop; Azure and the 50M benchmark postponed | **Accepted** (2026-12-23) |
