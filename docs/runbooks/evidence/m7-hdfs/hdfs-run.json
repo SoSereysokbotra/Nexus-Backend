@@ -1,0 +1,136 @@
+{
+  "as_of": "2026-12-22",
+  "hdfs": {
+    "gold.claim_outcomes": {
+      "checksum": "-93998023302069318368",
+      "rows": 1885
+    },
+    "gold.claims_analytics": {
+      "checksum": "12595218729611087210",
+      "rows": 295
+    },
+    "gold.customer_360": {
+      "checksum": "178174123030648380744",
+      "rows": 9870
+    },
+    "gold.monthly_revenue": {
+      "checksum": "-842517202148768720",
+      "rows": 185
+    },
+    "gold.monthly_revenue_v2": {
+      "checksum": "-73936859293075869882",
+      "rows": 185
+    },
+    "gold.payment_delinquency": {
+      "checksum": "130056638705305381395",
+      "rows": 593
+    },
+    "gold.policy_performance": {
+      "checksum": "-98748714271539744641",
+      "rows": 185
+    },
+    "silver.claim_status_events": {
+      "checksum": "15561967445657501407",
+      "rows": 7163
+    },
+    "silver.claims": {
+      "checksum": "21120527604553824945",
+      "rows": 1886
+    },
+    "silver.country_region": {
+      "checksum": "24999099801274133573",
+      "rows": 45
+    },
+    "silver.customers": {
+      "checksum": "294050196582876241353",
+      "rows": 9870
+    },
+    "silver.payments": {
+      "checksum": "-662534492299697061153",
+      "rows": 157377
+    },
+    "silver.policies": {
+      "checksum": "-455246786257565360631",
+      "rows": 23257
+    },
+    "silver.quarantine_claims": {
+      "checksum": "369089558163167235",
+      "rows": 3
+    },
+    "silver.quarantine_customers": {
+      "checksum": "43881803343462086479",
+      "rows": 130
+    },
+    "silver.quarantine_policies": {
+      "checksum": "-25839841130966968221",
+      "rows": 69
+    }
+  },
+  "object_store": {
+    "gold.claim_outcomes": {
+      "checksum": "-93998023302069318368",
+      "rows": 1885
+    },
+    "gold.claims_analytics": {
+      "checksum": "12595218729611087210",
+      "rows": 295
+    },
+    "gold.customer_360": {
+      "checksum": "178174123030648380744",
+      "rows": 9870
+    },
+    "gold.monthly_revenue": {
+      "checksum": "-842517202148768720",
+      "rows": 185
+    },
+    "gold.monthly_revenue_v2": {
+      "checksum": "-73936859293075869882",
+      "rows": 185
+    },
+    "gold.payment_delinquency": {
+      "checksum": "130056638705305381395",
+      "rows": 593
+    },
+    "gold.policy_performance": {
+      "checksum": "-98748714271539744641",
+      "rows": 185
+    },
+    "silver.claim_status_events": {
+      "checksum": "15561967445657501407",
+      "rows": 7163
+    },
+    "silver.claims": {
+      "checksum": "21120527604553824945",
+      "rows": 1886
+    },
+    "silver.country_region": {
+      "checksum": "24999099801274133573",
+      "rows": 45
+    },
+    "silver.customers": {
+      "checksum": "294050196582876241353",
+      "rows": 9870
+    },
+    "silver.payments": {
+      "checksum": "-662534492299697061153",
+      "rows": 157377
+    },
+    "silver.policies": {
+      "checksum": "-455246786257565360631",
+      "rows": 23257
+    },
+    "silver.quarantine_claims": {
+      "checksum": "369089558163167235",
+      "rows": 3
+    },
+    "silver.quarantine_customers": {
+      "checksum": "43881803343462086479",
+      "rows": 130
+    },
+    "silver.quarantine_policies": {
+      "checksum": "-25839841130966968221",
+      "rows": 69
+    }
+  },
+  "problems": []
+}

@@ -1,0 +1,20 @@
+[e2e   0.1 min] start the lake, the sources and the services
+[e2e   1.1 min] after start: edl-e2e uses 1.76 GiB (stop above 5.5 GiB)
+[e2e   1.1 min] seed the sources and extract to Bronze
+[e2e   1.7 min] stop the services (Bronze has the data), start the Catalog and Trino
+[e2e   2.6 min] after Trino: edl-e2e uses 1.76 GiB (stop above 5.5 GiB)
+[e2e   2.9 min] build Silver and Gold (as of 2026-12-22)
+[e2e   5.1 min] after Gold: edl-e2e uses 1.90 GiB (stop above 5.5 GiB)
+[e2e   5.1 min] start the Data API (its cache starts empty)
+[e2e   5.5 min] after the Data API: edl-e2e uses 2.00 GiB (stop above 5.5 GiB)
+[e2e   5.5 min] start Superset from an empty metadata database
+[e2e   6.5 min] after Superset: edl-e2e uses 2.52 GiB (stop above 5.5 GiB)
+[e2e   6.5 min] start HiveServer2 over the same catalog
+[e2e   6.9 min] after HiveServer2: edl-e2e uses 2.72 GiB (stop above 5.5 GiB)
+[e2e   6.9 min] run the E2E tests
+Hive = Trino: claim_outcomes 1885 rows x 10 columns; claims_analytics 295 rows x 11 columns; customer_360 9870 rows x 14 columns; monthly_revenue 185 rows x 6 columns; monthly_revenue_v2 185 rows x 6 columns; payment_delinquency 593 rows x 8 columns; policy_performance 185 rows x 9 columns
+Hive aggregates: claim_outcomes 1885 rows, sum(claim_amount) = 10193298.39; claims_analytics 295 rows, sum(claim_count) = 1885; customer_360 9870 rows, sum(customer_id) = 49340939; monthly_revenue 185 rows, sum(completed_payment_count) = 152753; monthly_revenue_v2 185 rows, sum(completed_payment_count) = 153482; payment_delinquency 593 rows, sum(customer_id) = 9002956632; policy_performance 185 rows, sum(active_policies) = 209597
+======================= 49 passed in 269.17s (0:04:29) ========================
+[e2e  11.5 min] after the tests: edl-e2e uses 2.95 GiB (stop above 5.5 GiB)
+[e2e  11.5 min] remove edl-e2e and its volumes
+[e2e  11.6 min] PASSED

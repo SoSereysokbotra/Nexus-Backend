@@ -1,0 +1,39 @@
+[e2e   0.1 min] start the lake, the sources and the services
+[e2e   1.0 min] after start: edl-hdfs uses 1.59 GiB (stop above 5.5 GiB)
+[e2e   1.0 min] seed the sources and extract to Bronze
+[e2e   1.5 min] stop the services (Bronze has the data)
+[e2e   1.6 min] object store: build Silver and Gold (Spark local, as of 2026-12-22)
+[e2e   2.3 min]   scripts/init_iceberg.py : 14 s
+[e2e   3.2 min]   processing/silver/build.py --tables all: 50 s
+[e2e   3.9 min]   processing/silver/build.py --tables payments --allow-disabled: 44 s
+[e2e   4.9 min]   processing/gold/build.py --dataset all --as-of 2026-12-22: 59 s
+[e2e   5.4 min]   scripts/lake_checksums.py : 31 s
+[e2e   5.4 min] after the object-store lake: edl-hdfs uses 1.00 GiB (stop above 5.5 GiB)
+[e2e   5.5 min] HDFS: start HDFS, YARN and the HDFS lake's metastore
+[e2e   6.2 min] after Hadoop: edl-hdfs uses 1.69 GiB (stop above 5.5 GiB)
+[e2e   6.2 min] HDFS: build Silver and Gold again from the same Bronze (Spark on YARN)
+[e2e   7.6 min]   scripts/init_iceberg.py : 80 s
+[e2e   9.5 min]   processing/silver/build.py --tables all --full: 117 s
+[e2e  10.9 min]   processing/silver/build.py --tables payments --full --allow-disabled: 81 s
+[e2e  13.5 min]   processing/gold/build.py --dataset all --full --as-of 2026-12-22: 156 s
+[e2e  13.5 min] after the HDFS lake: edl-hdfs uses 1.58 GiB (stop above 5.5 GiB)
+[e2e  15.0 min]   scripts/lake_checksums.py : 87 s
+[e2e  15.0 min]   gold.claim_outcomes: 1885 rows, equal
+[e2e  15.0 min]   gold.claims_analytics: 295 rows, equal
+[e2e  15.0 min]   gold.customer_360: 9870 rows, equal
+[e2e  15.0 min]   gold.monthly_revenue: 185 rows, equal
+[e2e  15.0 min]   gold.monthly_revenue_v2: 185 rows, equal
+[e2e  15.0 min]   gold.payment_delinquency: 593 rows, equal
+[e2e  15.0 min]   gold.policy_performance: 185 rows, equal
+[e2e  15.0 min]   silver.claim_status_events: 7163 rows, equal
+[e2e  15.0 min]   silver.claims: 1886 rows, equal
+[e2e  15.0 min]   silver.country_region: 45 rows, equal
+[e2e  15.0 min]   silver.customers: 9870 rows, equal
+[e2e  15.0 min]   silver.payments: 157377 rows, equal
+[e2e  15.0 min]   silver.policies: 23257 rows, equal
+[e2e  15.0 min]   silver.quarantine_claims: 3 rows, equal
+[e2e  15.0 min]   silver.quarantine_customers: 130 rows, equal
+[e2e  15.0 min]   silver.quarantine_policies: 69 rows, equal
+[e2e  15.0 min] all 16 Silver and Gold tables are equal on HDFS and on the object store
+[e2e  15.0 min] remove edl-hdfs and its volumes
+[e2e  15.0 min] PASSED

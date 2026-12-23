@@ -151,6 +151,24 @@ databases and datasets and has no SQL Lab. An example dashboard (revenue and cla
 imported at start. No Redis or Celery runs; async queries, alerts/reports and thumbnails are
 off. See [rb-superset.md](docs/runbooks/rb-superset.md).
 
+HDFS, YARN and Hive (M7; [ADR-027](docs/decisions/ADR-027-hadoop-and-hive-on-the-laptop.md)) run on the laptop
+too. The Azure deployment and the 50M-row benchmark are postponed. To build Silver and Gold
+on the object store and again on HDFS with Spark on YARN, and compare every table:
+
+```bash
+uv run scripts/run_hdfs.py   # own `edl-hdfs` project, removed at the end (about 15 minutes)
+```
+
+The only settings that change are `LAKE_ROOT_SILVER`, `LAKE_ROOT_GOLD`, `LAKE_ROOT_PLATFORM`
+(an `hdfs://` path per layer), `HIVE_METASTORE_URI` (the HDFS lake's own metastore) and
+`SPARK_MASTER=yarn`. Bronze stays in the object store. HiveServer2 (`hive` profile) reads
+the same Gold tables as Trino, through the same metastore:
+
+```bash
+docker compose --profile lake --profile catalog --profile hive up -d --build --wait
+docker compose --profile catalog --profile hive exec hiveserver2 edl-beeline -e "SELECT count(*) FROM gold.customer_360"
+```
+
 To stop everything, run `docker compose --profile lake --profile apps down`. Add `-v` to also delete the data. Stop the monitoring containers with `docker compose --profile monitoring stop`.
 
 ## Tests and checks
@@ -165,12 +183,13 @@ To stop everything, run `docker compose --profile lake --profile apps down`. Add
 | Grafana dashboards: JSON, datasource and every PromQL query | `uv run python scripts/check_dashboards.py` | the `monitoring` profile |
 | Python integration tests: object-store conformance, roles, generator, extractors | `uv run pytest -m integration` | the quick start, steps 1–6 |
 | M4 streaming checks (duplicates, order, replay, DLQ, quarantine, compaction, cutover, batch equivalence) | `uv run pytest -m integration tests/integration/streaming` | the lake, sources, apps, catalog and streaming profiles; Spark container |
-| End-to-end suite: seed to Gold, Gold reconciled with the sources, DQ against the defect manifest, the Data API (`/360` p95, PII masking, audit log, contract), rerun idempotency, Superset after a fresh start | `uv run scripts/run_e2e.py` (add `--s3-port 19000` if port 9000 is taken) | Docker with about 2.5 GiB free; it creates its own `edl-e2e` project and removes it at the end (about 12 minutes) |
+| End-to-end suite: seed to Gold, Gold reconciled with the sources, DQ against the defect manifest, the Data API (`/360` p95, PII masking, audit log, contract), rerun idempotency, Superset after a fresh start, Hive against Trino on every Gold table | `uv run scripts/run_e2e.py` (add `--s3-port 19000` if port 9000 is taken) | Docker with about 3 GiB free; it creates its own `edl-e2e` project and removes it at the end (about 12 minutes) |
 
 CI (`.github/workflows/ci.yml`) runs the first three rows on every push. On pull requests,
 and when started by hand (Actions → CI → **Run workflow**), it runs everything: `verify`, the API diff, the image builds, and the integration tests
 against the full stack, as in the quick start. The E2E workflow (`.github/workflows/e2e.yml`)
 runs the end-to-end suite every night and when started by hand.
+The HDFS comparison (`uv run scripts/run_hdfs.py`, above) is run by hand; it is not in CI.
 
 ## Repository layout
 
@@ -195,5 +214,7 @@ Compose profiles keep the footprint small (spec §15.2). Measured in M1:
 | `apps` | the four services; also starts their databases | ≈ 1.05 GiB for the services |
 | `lake` | SeaweedFS, `platform_meta` | ≈ 330 MiB |
 | `monitoring` | Prometheus, Grafana, Alertmanager, exporters, Pushgateway | ≈ 370 MiB idle (M6; limits total 704 MiB) |
+| `hadoop` | NameNode, DataNode, ResourceManager, NodeManager, the HDFS lake's metastore | ≈ 0.7 GiB idle for the four Hadoop services (M7; limits total about 4.9 GiB) |
+| `hive` | HiveServer2; needs `catalog` | about 700 MiB after queries (M7; 1 GiB limit) |
 
 Runbooks for operating the lake are in [docs/runbooks/](docs/runbooks/).
