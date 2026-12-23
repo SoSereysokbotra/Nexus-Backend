@@ -10,7 +10,7 @@ locally on one laptop with Docker.
 
 ## Status
 
-Milestones **M1–M5** (Foundation, Data Lake Architecture, Distributed Processing, Streaming and CDC, Orchestration — spec §18) are complete:
+Milestones **M1–M6** (Foundation, Data Lake Architecture, Distributed Processing, Streaming and CDC, Orchestration, Enterprise Operations — spec §18) are built. One M2 check, claims extraction under a forced low rate limit, is still open. M7 is partly built: HDFS, YARN and Hive run on the laptop; the Azure deployment and the 50M-row benchmark are postponed.
 
 | Part | What exists |
 |---|---|
@@ -24,8 +24,10 @@ Milestones **M1–M5** (Foundation, Data Lake Architecture, Distributed Processi
 | Streaming & CDC (M4) | Kafka (KRaft), Kafka Connect with Debezium: `payments-cdc` (PostgreSQL table CDC, 3 partitions) and `policy-outbox` (Outbox Event Router). Spark Structured Streaming jobs append to append-only Iceberg Bronze and merge into Silver: `silver.payments` (CDC, cut over from batch) and `silver.policy_events` (facts). DLQ, quarantine, exactly-once epoch checks, nightly Bronze compaction and retention |
 | Data contracts & public data | `contracts/<source>/<entity>.yaml`, OpenAPI specs, and two calibrated public datasets ([data-sources.md](docs/data-sources.md)) |
 | Orchestration (M5) | Airflow 3.4.1 with LocalExecutor, nine DAGs for extraction, Silver/Gold publication, maintenance, streaming health checks and entity backfills; F1/F4/F5/F10 runbooks; a NiFi proof of concept for claims ingestion |
+| Operations & serving (M6) | Prometheus, Alertmanager and seven Grafana dashboards; chaos tests F1–F13 with runbooks; `data-api-service` with PII masking and an audit log; Superset on Gold; the E2E suite |
+| Hadoop & Hive (M7, partly) | Silver and Gold on HDFS with Spark on YARN by configuration only; HiveServer2 over the same tables ([ADR-027](docs/decisions/ADR-027-hadoop-and-hive-on-the-laptop.md)) |
 
-The evidence for M5 is in spec §18: three unattended simulated days, a backfill that reproduces the same Gold, the rehearsed runbooks and a passing full CI run. Its decisions are [ADR-012](docs/decisions/ADR-012-streaming-as-supervised-service.md), [ADR-014](docs/decisions/ADR-014-airflow-localexecutor.md) and [ADR-026](docs/decisions/ADR-026-nifi-comparison.md). Enterprise Operations/Data API/Monitoring (M6) and Hadoop/Azure (M7) follow.
+The evidence for M5 is in spec §18: three unattended simulated days, a backfill that reproduces the same Gold, the rehearsed runbooks and a passing full CI run. Its decisions are [ADR-012](docs/decisions/ADR-012-streaming-as-supervised-service.md), [ADR-014](docs/decisions/ADR-014-airflow-localexecutor.md) and [ADR-026](docs/decisions/ADR-026-nifi-comparison.md). The evidence for M6 and M7 is in spec §18 too.
 
 ## Prerequisites
 
