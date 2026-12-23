@@ -19,10 +19,14 @@ FROM eclipse-temurin:8-jre-jammy@sha256:06a8d63a1eadcea9d40af631e1a1ae98a89610d1
 USER root
 
 ARG HIVE_VERSION=3.1.3
-# archive.apache.org is the only official host of retired releases and it is slow (about
-# 250 KB/s, with stalls). Any Apache mirror that keeps 3.1.3 can be named instead in .env
-# (HIVE_MIRROR); the checksum below is Apache's published one, so a mirror cannot swap the file.
+# archive.apache.org is the only official host of retired releases and it is often slow
+# (40–250 KB/s, with stalls, for a 327 MB file). Any Apache mirror that keeps 3.1.3 can be named
+# instead in .env (HIVE_MIRROR); the checksum below is Apache's published one, so a mirror
+# cannot swap the file.
 ARG HIVE_MIRROR=https://archive.apache.org/dist
+# Used in turn with HIVE_MIRROR when a try is too slow: a mirror that keeps 3.1.3. A CI run on
+# 2026-12-23 crawled for 43 minutes on the archive alone, until the job's time limit cancelled it.
+ARG HIVE_FALLBACK_MIRROR=https://repo.huaweicloud.com/apache
 ARG HIVE_TARBALL_SHA256=0c9b6a6359a7341b6029cc9347435ee7b379f93846f779d710b13f795b54bb16
 ARG HADOOP_VERSION=3.1.0
 ARG AWS_SDK_BUNDLE_VERSION=1.11.271
@@ -36,9 +40,19 @@ ENV HIVE_HOME=/opt/hive \
 # Every download is checksum-verified: a truncated or swapped jar fails the build instead
 # of the first Spark job.
 RUN set -eux; \
-    curl -fsSL --retry 5 --retry-all-errors --speed-limit 10000 --speed-time 60 \
-        -o /tmp/hive.tar.gz \
-        "${HIVE_MIRROR}/hive/hive-${HIVE_VERSION}/apache-hive-${HIVE_VERSION}-bin.tar.gz"; \
+    tarball="hive/hive-${HIVE_VERSION}/apache-hive-${HIVE_VERSION}-bin.tar.gz"; \
+    # A try ends after 3 minutes, or when the speed stays under 100 KB/s for 30 s; the next try
+    # continues the same file (-C -) from the other host, so a host that crawls just above the
+    # limit cannot hold the build. Both serve the same bytes, and the checksum checks the whole
+    # file. No new try starts after 30 minutes: the build fails instead of hanging.
+    rm -f /tmp/hive.tar.gz; \
+    deadline=$(( $(date +%s) + 1800 )); try=0; \
+    until curl -fsSL -C - --max-time 180 --speed-limit 100000 --speed-time 30 -o /tmp/hive.tar.gz \
+            "$(if [ $((try % 2)) -eq 0 ]; then echo "${HIVE_MIRROR}"; else echo "${HIVE_FALLBACK_MIRROR}"; fi)/${tarball}"; do \
+        try=$((try + 1)); \
+        if [ "$(date +%s)" -ge "${deadline}" ]; then echo "Hive download not finished after 30 minutes" >&2; exit 1; fi; \
+        sleep 2; \
+    done; \
     echo "${HIVE_TARBALL_SHA256}  /tmp/hive.tar.gz" | sha256sum -c -; \
     maven=https://repo1.maven.org/maven2; \
     fetch() { curl -fsSL -o "$2" "$1"; echo "$3  $2" | sha1sum -c -; }; \
